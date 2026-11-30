@@ -60,7 +60,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           bypasses instead of pushing the layout down. */}
       <a
         href="#main-content"
-        className="sr-only focus:not-sr-only focus:fixed focus:top-4 focus:left-4 focus:z-50 focus:rounded-button focus:bg-surface-overlay focus:px-4 focus:py-2 focus:text-sm focus:font-medium focus:text-content-primary focus:outline-hidden focus:ring-2 focus:ring-brand-500/60"
+        className="sr-only focus:not-sr-only focus:fixed focus:top-4 focus:left-4 focus:z-50 focus:rounded-button focus:bg-surface-overlay focus:px-4 focus:py-2 focus:text-sm focus:font-medium focus:text-content-primary focus:outline-hidden focus:ring-2 focus:ring-brand-400"
       >
         Skip to main content
       </a>

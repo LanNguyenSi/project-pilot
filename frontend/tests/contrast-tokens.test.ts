@@ -32,6 +32,7 @@ function contrast(a: string, b: string): number {
 }
 
 const AA_TEXT = 4.5;
+const AA_UI_COMPONENT = 3;
 
 describe("globals.css contrast tokens", () => {
   const surfaces = {
@@ -68,6 +69,19 @@ describe("globals.css contrast tokens", () => {
     const white = "#ffffff";
     expect(contrast(white, token("danger-solid"))).toBeGreaterThanOrEqual(AA_TEXT);
     expect(contrast(white, token("danger-solid-hover"))).toBeGreaterThanOrEqual(AA_TEXT);
+  });
+
+  it("gives the solid focus ring tokens at least 3:1 on every surface and the GitHub button", () => {
+    // Focus rings are drawn as solid --brand-400 (normal) and --accent-red
+    // (error) so they clear the WCAG 2.x non-text bar on every surface a
+    // control can sit on, including the #24292e GitHub sign-in button.
+    const githubButton = "#24292e";
+    for (const ring of ["brand-400", "accent-red"]) {
+      const fg = token(ring);
+      for (const [name, bg] of Object.entries({ ...surfaces, "github-button": githubButton })) {
+        expect(contrast(fg, bg), `${ring} on ${name}`).toBeGreaterThanOrEqual(AA_UI_COMPONENT);
+      }
+    }
   });
 });
 

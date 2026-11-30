@@ -18,8 +18,8 @@ export const Textarea = forwardRef<HTMLTextAreaElement, TextareaProps>(
     const descId = `${textareaId}-desc`;
     const hasDesc = !!(error || hint);
     const borderCls = error
-      ? "border-accent-red focus-visible:ring-accent-red/50 focus-visible:border-accent-red"
-      : "border-stroke-strong focus-visible:ring-brand-500/60 focus-visible:border-brand-500";
+      ? "border-accent-red focus-visible:ring-accent-red focus-visible:border-accent-red"
+      : "border-stroke-strong focus-visible:ring-brand-400 focus-visible:border-brand-500";
 
     return (
       <div>

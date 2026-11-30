@@ -85,4 +85,24 @@ describe("ui conventions", () => {
     }
     expect(hits).toEqual([]);
   });
+
+  it("draws focus rings in solid colours: no opacity suffix, brand rings are brand-400", () => {
+    // A translucent ring is blended with the surface behind it and drops below
+    // 3:1 on the darker surfaces; brand-500 solid drops below 3:1 on the
+    // elevated surface. contrast-tokens.test.ts pins the solid token values.
+    const RING_COLOUR_RE = /\bring-(?:brand|accent)-[a-z0-9]+(?:\/\[?[0-9.]+\]?)?/g;
+    const translucent: { file: string; match: string }[] = [];
+    const offBrand: { file: string; match: string }[] = [];
+    for (const [file, code] of codeByFile) {
+      for (const m of code.matchAll(RING_COLOUR_RE)) {
+        const rel = path.relative(SRC_ROOT, file);
+        if (m[0].includes("/")) translucent.push({ file: rel, match: m[0] });
+        if (m[0].startsWith("ring-brand-") && m[0] !== "ring-brand-400") {
+          offBrand.push({ file: rel, match: m[0] });
+        }
+      }
+    }
+    expect(translucent).toEqual([]);
+    expect(offBrand).toEqual([]);
+  });
 });
