@@ -22,7 +22,7 @@ project-pilot aggregates three independent services, [project-forge](https://git
   project-forge token is saved, and error boundaries for graceful failure handling
 - Encrypted per-user service credential storage, with a **Test** check for each saved credential
 - MCP server exposing 18 tools (forge, tasks, deploy, plus `dashboard_summary`) over stdio
-- Password reset flow (forgot password / reset with token)
+- Password reset with an administrator-issued link (reset with token; email delivery is not available)
 - Security headers (CSP, HSTS in production) and Zod validation on all JSON request bodies
 
 ## Quick start

@@ -64,8 +64,8 @@ function ResetPasswordForm() {
           <BrandMark />
           <Card variant="elevated" className="p-6 text-center">
             <p className="text-sm text-content-secondary mb-4">Invalid or missing reset link.</p>
-            <Link href="/forgot-password" className="text-sm text-brand-300 hover:text-brand-400 transition-colors">
-              Request a new reset link
+            <Link href="/login" className="text-sm text-brand-300 hover:text-brand-400 transition-colors">
+              Back to sign in
             </Link>
           </Card>
         </div>
