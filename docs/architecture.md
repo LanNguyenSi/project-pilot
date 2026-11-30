@@ -139,7 +139,7 @@ See [configuration.md](configuration.md) for env vars and [api.md](api.md) for t
 | `/tasks/[projectId]/create` | Create task form |
 | `/deploys` | Server fleet & deploy management |
 | `/security` | Depsight CVE / repo health view |
-| `/forgot-password` | Password reset request form |
+| `/forgot-password` | Information page: reset is issued by an administrator, no form |
 | `/reset-password` | Set new password with token |
 | `/auth/error` | OAuth sign-in error landing page |
 | `/styleguide` | UI primitives showcase outside auth group, no login |

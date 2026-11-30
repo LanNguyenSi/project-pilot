@@ -2,7 +2,6 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
-import Link from "next/link";
 import { API_URL, apiFetch } from "@/lib/api";
 import { useGitHubOAuthStatus } from "@/lib/use-github-oauth";
 import { Button, Card, Input } from "@/components/ui";
@@ -136,9 +135,9 @@ export default function LoginPage() {
             </Button>
 
             <div className="text-center">
-              <Link href="/forgot-password" className="text-xs text-content-tertiary hover:text-brand-300 transition-colors">
-                Forgot password?
-              </Link>
+              <p className="text-xs text-content-tertiary">
+                Forgot your password? Ask the administrator of this project-pilot instance to reset it.
+              </p>
             </div>
           </form>
         </Card>
