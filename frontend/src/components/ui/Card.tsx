@@ -66,7 +66,7 @@ export function Card({
       }
     : { onKeyDown, onKeyUp, onBlur };
   const focusRing = onClick
-    ? " focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-brand-500/60"
+    ? " focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-brand-400"
     : "";
   return (
     <div

@@ -153,7 +153,7 @@ export function TaskDetailPanel({ taskId, open, onClose }: TaskDetailPanelProps)
           </div>
           <button
             onClick={onClose}
-            className="text-content-tertiary hover:text-content-primary transition-colors duration-fast p-1 rounded-button focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-brand-500/60"
+            className="text-content-tertiary hover:text-content-primary transition-colors duration-fast p-1 rounded-button focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-brand-400"
             aria-label="Close"
           >
             <Icon name="x" size={20} />

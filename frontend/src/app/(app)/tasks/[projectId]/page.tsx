@@ -192,7 +192,7 @@ export default function ProjectTasksPage() {
             <button
               onClick={() => { setView("list"); localStorage.setItem(VIEW_KEY, "list"); }}
               aria-pressed={view === "list"}
-              className={`px-2.5 py-1 text-xs rounded-button transition-colors duration-fast focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-brand-500/60 ${view === "list" ? "bg-surface-overlay text-content-primary font-bold" : "font-medium text-content-tertiary hover:text-content-primary"}`}
+              className={`px-2.5 py-1 text-xs rounded-button transition-colors duration-fast focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-brand-400 ${view === "list" ? "bg-surface-overlay text-content-primary font-bold" : "font-medium text-content-tertiary hover:text-content-primary"}`}
               aria-label="List view"
             >
               List
@@ -200,7 +200,7 @@ export default function ProjectTasksPage() {
             <button
               onClick={() => { setView("board"); setFilter("all"); localStorage.setItem(VIEW_KEY, "board"); }}
               aria-pressed={view === "board"}
-              className={`px-2.5 py-1 text-xs rounded-button transition-colors duration-fast focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-brand-500/60 ${view === "board" ? "bg-surface-overlay text-content-primary font-bold" : "font-medium text-content-tertiary hover:text-content-primary"}`}
+              className={`px-2.5 py-1 text-xs rounded-button transition-colors duration-fast focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-brand-400 ${view === "board" ? "bg-surface-overlay text-content-primary font-bold" : "font-medium text-content-tertiary hover:text-content-primary"}`}
               aria-label="Board view"
             >
               Board

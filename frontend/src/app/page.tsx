@@ -19,7 +19,7 @@ export default function Home() {
         </p>
         <Link
           href="/login"
-          className="inline-flex items-center justify-center h-10 px-6 text-sm font-medium bg-brand-500 hover:bg-brand-600 text-white rounded-button transition-colors duration-fast focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-brand-500/60"
+          className="inline-flex items-center justify-center h-10 px-6 text-sm font-medium bg-brand-500 hover:bg-brand-600 text-white rounded-button transition-colors duration-fast focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-brand-400"
         >
           Get started
         </Link>
