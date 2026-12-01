@@ -696,5 +696,238 @@ done
   fi
 }
 
+# minutes_ahead_touch <minutes>: a touch -t stamp for that many minutes after now,
+# seconds included (BSD date first, GNU date as the fallback, like minutes_ago_touch).
+minutes_ahead_touch() {
+  if date -v+1M +%Y%m%d%H%M.%S >/dev/null 2>&1; then
+    date -v+"$1"M +%Y%m%d%H%M.%S
+  else
+    date -d "+$1 minutes" +%Y%m%d%H%M.%S
+  fi
+}
+
+# (t8) --check-fresh with a symlink to a fresh stamp: refused with exit 1 and a
+#     message naming the symlink, no docker call
+{
+  d="$WORKDIR/t8"; mkdir -p "$d"
+  echo "2026-01-01T00:00:00Z project-pilot-x.dump" > "$d/other-stamp"
+  ln -s other-stamp "$d/.last-success"
+  run_check "$d" "-"
+  m1=0; grep -q "symlink" <<< "$out_text" && m1=1
+  u=0; [ -s "$FAKE_DOCKER_LOG" ] && u=1
+  if [ "$rc" = 1 ] && [ "$m1" = 1 ] && [ "$u" = 0 ]; then
+    pass "(t8) --check-fresh: a symlink to a fresh stamp -> 1 naming the symlink"
+  else
+    fail "(t8) symlink to fresh: rc=$rc out='$out_text' docker=$u"
+  fi
+}
+
+# (t9) a symlink to a stale stamp is refused as a symlink (the refusal comes before
+#     any age judgement, so the message names the symlink, not the age)
+{
+  d="$WORKDIR/t9"; mkdir -p "$d"
+  echo "2020-01-01T00:00:00Z project-pilot-20200101_000000.dump" > "$d/other-stamp"
+  touch -t 202001010000 "$d/other-stamp"
+  ln -s other-stamp "$d/.last-success"
+  run_check "$d" "-"
+  m1=0; grep -q "symlink" <<< "$out_text" && m1=1
+  w1=0; grep -q "older than" <<< "$out_text" && w1=1
+  if [ "$rc" = 1 ] && [ "$m1" = 1 ] && [ "$w1" = 0 ]; then
+    pass "(t9) --check-fresh: a symlink to a stale stamp -> 1 naming the symlink, not the age"
+  else
+    fail "(t9) symlink to stale: rc=$rc out='$out_text'"
+  fi
+}
+
+# (t10) a dangling symlink is refused as a symlink (not reported as a missing stamp)
+{
+  d="$WORKDIR/t10"; mkdir -p "$d"
+  ln -s no-such-file "$d/.last-success"
+  run_check "$d" "-"
+  m1=0; grep -q "symlink" <<< "$out_text" && m1=1
+  w1=0; grep -q "no last-success stamp" <<< "$out_text" && w1=1
+  if [ "$rc" = 1 ] && [ "$m1" = 1 ] && [ "$w1" = 0 ]; then
+    pass "(t10) --check-fresh: a dangling symlink -> 1 naming the symlink, not a missing stamp"
+  else
+    fail "(t10) dangling symlink: rc=$rc out='$out_text'"
+  fi
+}
+
+# (t11) a directory named .last-success is refused: not a regular file
+{
+  d="$WORKDIR/t11"; mkdir -p "$d/.last-success"
+  run_check "$d" "-"
+  m1=0; grep -q "not a regular file" <<< "$out_text" && m1=1
+  if [ "$rc" = 1 ] && [ "$m1" = 1 ]; then
+    pass "(t11) --check-fresh: a directory named .last-success -> 1 naming it as not a regular file"
+  else
+    fail "(t11) directory stamp: rc=$rc out='$out_text'"
+  fi
+}
+
+# (t12) a stamp dated 1 h into the future is refused with the future message (a
+#     future mtime is younger than every -mmin threshold, so it must not pass)
+{
+  d="$WORKDIR/t12"; mkdir -p "$d"
+  echo "2026-01-01T00:00:00Z project-pilot-x.dump" > "$d/.last-success"
+  touch -t "$(minutes_ahead_touch 60)" "$d/.last-success"
+  run_check "$d" "-"
+  m1=0; grep -q "in the future" <<< "$out_text" && m1=1
+  if [ "$rc" = 1 ] && [ "$m1" = 1 ]; then
+    pass "(t12) --check-fresh: a stamp dated 1 h ahead -> 1 naming the future date"
+  else
+    fail "(t12) future stamp: rc=$rc out='$out_text'"
+  fi
+}
+
+# (t13) a stamp 1 minute into the future (within the 5 minute clock-skew margin)
+#     still passes with its ok: line
+{
+  d="$WORKDIR/t13"; mkdir -p "$d"
+  echo "2026-01-01T00:00:00Z project-pilot-x.dump" > "$d/.last-success"
+  touch -t "$(minutes_ahead_touch 1)" "$d/.last-success"
+  run_check "$d" "-"
+  m1=0; grep -q '^ok: ' <<< "$out_text" && m1=1
+  if [ "$rc" = 0 ] && [ "$m1" = 1 ]; then
+    pass "(t13) --check-fresh: a stamp dated 1 min ahead (inside the margin) -> 0"
+  else
+    fail "(t13) within-skew stamp: rc=$rc out='$out_text'"
+  fi
+}
+
+# (t14) no temp file is left in BACKUP_DIR by a check run: the directory listing is
+#     identical before and after a passing check and after a refused one (the
+#     reference file for the clock check lives in BACKUP_DIR and is removed)
+{
+  d="$WORKDIR/t14"
+  run_backup "$d"
+  # Names are machine-generated, so ls is safe for the listing comparison.
+  # shellcheck disable=SC2012
+  before="$(ls -A "$d" | sort)"
+  run_check "$d" "-"; r1=$rc
+  # shellcheck disable=SC2012
+  after_pass="$(ls -A "$d" | sort)"
+  touch -t "$(minutes_ahead_touch 60)" "$d/.last-success"
+  run_check "$d" "-"; r2=$rc
+  # shellcheck disable=SC2012
+  after_refuse="$(ls -A "$d" | sort)"
+  left=0; find "$d" -maxdepth 1 -name '.check-fresh-ref.*' | grep -q . && left=1
+  if [ -n "$before" ] && [ "$r1" = 0 ] && [ "$r2" = 1 ] \
+    && [ "$before" = "$after_pass" ] && [ "$before" = "$after_refuse" ] && [ "$left" = 0 ]; then
+    pass "(t14) --check-fresh: leaves no temp file in BACKUP_DIR (listing identical after pass and refusal)"
+  else
+    fail "(t14) check leaves a file: r1=$r1 r2=$r2 left=$left before='$before' after_pass='$after_pass' after_refuse='$after_refuse'"
+  fi
+}
+
+# (t15) the skew is 5 minutes, not more: a stamp dated 4 minutes ahead is inside the
+#     margin and still passes (skew 2 would refuse it)
+{
+  d="$WORKDIR/t15"; mkdir -p "$d"
+  echo "2026-01-01T00:00:00Z project-pilot-x.dump" > "$d/.last-success"
+  touch -t "$(minutes_ahead_touch 4)" "$d/.last-success"
+  run_check "$d" "-"
+  m1=0; grep -q '^ok: ' <<< "$out_text" && m1=1
+  if [ "$rc" = 0 ] && [ "$m1" = 1 ]; then
+    pass "(t15) --check-fresh: a stamp dated 4 min ahead (inside the 5 min margin) -> 0"
+  else
+    fail "(t15) 4-min-ahead stamp: rc=$rc out='$out_text'"
+  fi
+}
+
+# (t16) and not less: a stamp dated 6 minutes ahead is beyond the 5 minute margin and
+#     is refused with the future message (skew 30 would pass it)
+{
+  d="$WORKDIR/t16"; mkdir -p "$d"
+  echo "2026-01-01T00:00:00Z project-pilot-x.dump" > "$d/.last-success"
+  touch -t "$(minutes_ahead_touch 6)" "$d/.last-success"
+  run_check "$d" "-"
+  m1=0; grep -q "in the future" <<< "$out_text" && m1=1
+  if [ "$rc" = 1 ] && [ "$m1" = 1 ]; then
+    pass "(t16) --check-fresh: a stamp dated 6 min ahead (beyond the 5 min margin) -> 1 with the future message"
+  else
+    fail "(t16) 6-min-ahead stamp: rc=$rc out='$out_text'"
+  fi
+}
+
+# (t17) a read-only BACKUP_DIR does not fail the check: the reference file for the
+#     clock check falls back to the temp directory mktemp chooses (TMPDIR here, a
+#     test-owned directory), and neither directory keeps a reference file afterwards.
+#     Skipped as root, where the directory mode is ignored.
+{
+  d="$WORKDIR/t17"; mkdir -p "$d"
+  echo "2026-01-01T00:00:00Z project-pilot-x.dump" > "$d/.last-success"
+  tmpd="$WORKDIR/t17-tmp"; mkdir -p "$tmpd"
+  if [ "$(id -u)" = 0 ]; then
+    pass "(t17) --check-fresh: a read-only BACKUP_DIR falls back to a writable temp dir (skipped: running as root, the mode is ignored)"
+  else
+    chmod 555 "$d"
+    # shellcheck disable=SC2012
+    before="$(ls -A "$tmpd" | sort)"
+    run_check "$d" "-" TMPDIR="$tmpd"; r1=$rc
+    chmod 755 "$d"
+    m1=0; grep -q '^ok: ' <<< "$out_text" && m1=1
+    left=0
+    find "$d" -maxdepth 1 -name '.check-fresh-ref.*' | grep -q . && left=1
+    find "$tmpd" -maxdepth 1 -name '.check-fresh-ref.*' | grep -q . && left=1
+    # shellcheck disable=SC2012
+    after="$(ls -A "$tmpd" | sort)"
+    if [ "$r1" = 0 ] && [ "$m1" = 1 ] && [ "$left" = 0 ] && [ "$before" = "$after" ]; then
+      pass "(t17) --check-fresh: read-only BACKUP_DIR -> 0, reference file falls back to TMPDIR, nothing left behind"
+    else
+      fail "(t17) read-only BACKUP_DIR: rc=$r1 out='$out_text' left=$left before='$before' after='$after'"
+    fi
+  fi
+}
+
+# (t18) the clock check is timezone-independent: with TZ=Europe/Berlin exported (a
+#     zone whose wall clock is never UTC, and a repeated hour once a year), date and
+#     touch -t still agree on now plus 5 minutes, so a fresh stamp passes and a stamp
+#     6 minutes ahead is refused
+{
+  d="$WORKDIR/t18"; mkdir -p "$d"
+  echo "2026-01-01T00:00:00Z project-pilot-x.dump" > "$d/.last-success"
+  run_check "$d" "-" TZ=Europe/Berlin; r1=$rc
+  m1=0; grep -q '^ok: ' <<< "$out_text" && m1=1
+  # The stamp is dated by the test shell (its own zone), which only fixes the epoch
+  # of the mtime; the check must reach the same verdict whatever TZ it reads the
+  # clock in. Outside a DST transition this case passes with or without TZ=UTC0 on
+  # the clock calls; (t19) pins that they run in UTC.
+  touch -t "$(minutes_ahead_touch 6)" "$d/.last-success"
+  run_check "$d" "-" TZ=Europe/Berlin; r2=$rc
+  m2=0; grep -q "in the future" <<< "$out_text" && m2=1
+  if [ "$r1" = 0 ] && [ "$m1" = 1 ] && [ "$r2" = 1 ] && [ "$m2" = 1 ]; then
+    pass "(t18) --check-fresh under TZ=Europe/Berlin: fresh stamp -> 0, 6 min ahead -> 1"
+  else
+    fail "(t18) check under a non-UTC TZ: $r1(m$m1) $r2(m$m2)"
+  fi
+}
+
+# (t19) the clock calls of the check run under TZ=UTC0 whatever TZ the caller
+#     exports: date and touch are wrapped by stubs that record their TZ and then run
+#     the real binaries, and every recorded value must be UTC0
+{
+  d="$WORKDIR/t19"; mkdir -p "$d"
+  echo "2026-01-01T00:00:00Z project-pilot-x.dump" > "$d/.last-success"
+  tzbin="$WORKDIR/t19-bin"; mkdir -p "$tzbin"
+  tzlog="$WORKDIR/t19-tz.log"; : > "$tzlog"
+  real_date="$(command -v date)"; real_touch="$(command -v touch)"
+  for tool in date touch; do
+    if [ "$tool" = date ]; then real="$real_date"; else real="$real_touch"; fi
+    # shellcheck disable=SC2016 # ${TZ-unset} and "$@" expand when the stub runs, not here
+    printf '#!/usr/bin/env bash\nprintf "%%s %%s\\n" %s "${TZ-unset}" >> "%s"\nexec "%s" "$@"\n' \
+      "$tool" "$tzlog" "$real" > "$tzbin/$tool"
+    chmod +x "$tzbin/$tool"
+  done
+  run_check "$d" "-" TZ=Europe/Berlin PATH="$tzbin:$FAKE_BIN:$PATH"
+  dates=$(grep -c '^date ' "$tzlog" || true); touches=$(grep -c '^touch ' "$tzlog" || true)
+  non_utc=$(grep -vc ' UTC0$' "$tzlog" || true)
+  if [ "$rc" = 0 ] && [ "$dates" -ge 1 ] && [ "$touches" -ge 1 ] && [ "$non_utc" = 0 ]; then
+    pass "(t19) --check-fresh runs date and touch under TZ=UTC0 when TZ=Europe/Berlin is exported"
+  else
+    fail "(t19) clock calls not all under TZ=UTC0: rc=$rc dates=$dates touches=$touches non-UTC0=$non_utc ($(tr '\n' ';' < "$tzlog"))"
+  fi
+}
+
 echo "backup tests: $pass_count passed, $fail_count failed"
 [ "$fail_count" -eq 0 ]

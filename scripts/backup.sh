@@ -52,12 +52,21 @@
 # that stamp and takes no backup: no docker and no compose file are needed, and the
 # BACKUP_DIR default and the inside-the-checkout refusal apply, so the check reads
 # exactly the directory the backup writes. Exit 0 with one ok: line when the stamp
-# exists, is non-empty and its modification time is younger than hours (default 26: a
-# nightly run plus slack, for ad-hoc and monitoring use; a 26-hour threshold checked
-# one hour after the backup cannot flag the first missed night); exit 1 when the stamp
-# is missing, empty or older, or BACKUP_DIR cannot be resolved. hours must be a
-# positive integer without a leading zero and at most 6 digits; anything else, or
-# extra arguments, is a usage error (exit 2).
+# is a regular file (not a symlink, not a directory or a special file), is non-empty
+# and its modification time lies between 5 minutes ahead of and hours ago (default
+# 26: a nightly run plus slack, for ad-hoc and monitoring use; a 26-hour threshold
+# checked one hour after the backup cannot flag the first missed night); exit 1 when
+# the stamp is missing, empty, a symlink, some other non-regular object, older than
+# hours, or dated more than 5 minutes into the future (a future mtime is younger
+# than any threshold, so the stamp is compared against a reference file touched to
+# now plus 5 minutes in UTC; the file is created in BACKUP_DIR, or in the system
+# temp directory when BACKUP_DIR is not writable, and removed on exit, so the check
+# needs one writable temp location; the refusal says clock skew or a manual touch),
+# or BACKUP_DIR cannot be resolved. hours must be a positive integer without a
+# leading zero and at most 6 digits; anything else, or extra arguments, is a usage
+# error (exit 2). Known limit: a stamp that is a hard link to another file is not
+# refused (a successful run always writes a fresh file, so a hard link can only be
+# made by hand).
 #
 # Exit codes (backup run; for --check-fresh see Freshness):
 #   0  dump written and validated (hook, if set, succeeded; rotation done; stamp written)
@@ -138,11 +147,22 @@ case "$phys_dir/" in
 esac
 
 # The check reads the stamp a successful run wrote, from exactly the BACKUP_DIR above:
-# no docker, no compose file, no dump, no rotation.
+# no docker, no compose file, no dump, no rotation. A stamp can only prove a recent
+# success if a real run could have written it: a regular file the run replaced itself
+# (atomically, a temp file in BACKUP_DIR then mv), never a symlink to some other file
+# and no other object, with a modification time the clock could have produced.
 if [ "$MODE" = check ]; then
   stamp="$BACKUP_DIR/.last-success"
-  if [ ! -f "$stamp" ]; then
+  if [ -L "$stamp" ]; then
+    echo "backup: --check-fresh: the stamp $stamp is a symlink; a successful run replaces the stamp itself, so a symlink cannot prove a recent backup" >&2
+    exit 1
+  fi
+  if [ ! -e "$stamp" ]; then
     echo "backup: --check-fresh: no last-success stamp at $stamp (no successful backup has written one, or BACKUP_DIR points elsewhere)" >&2
+    exit 1
+  fi
+  if [ ! -f "$stamp" ]; then
+    echo "backup: --check-fresh: the stamp $stamp is not a regular file (a directory or a special file cannot be a backup stamp)" >&2
     exit 1
   fi
   if [ ! -s "$stamp" ]; then
@@ -151,6 +171,34 @@ if [ "$MODE" = check ]; then
   fi
   # -mmin "-N" is true when the file's age is under N minutes (portable BSD and GNU).
   if find "$stamp" -mmin "-$((CHECK_HOURS * 60))" | grep -q .; then
+    # A stamp dated ahead of the clock is younger than every threshold, so a future
+    # mtime must not pass. The margin absorbs the seconds between reading the clock
+    # and touching the reference file. find -newer with a reference file is POSIX;
+    # the touch -t stamp comes from BSD or GNU date, so neither stat nor date -r is
+    # needed and the check behaves the same on both. date and touch run under
+    # TZ=UTC0: a zone offset would move the reference away from now plus the skew,
+    # and in the repeated hour of a fall-back transition a local wall time is not
+    # even a single instant. The reference file goes into BACKUP_DIR; when that
+    # directory is not writable the fallback is the temp directory mktemp chooses.
+    skew_minutes=5
+    if ! future_ref="$(mktemp "$BACKUP_DIR/.check-fresh-ref.XXXXXX" 2>/dev/null || mktemp 2>/dev/null)"; then
+      echo "backup: --check-fresh: cannot create the reference file for the clock check; refusing to pass the stamp" >&2
+      exit 1
+    fi
+    trap 'rm -f "$future_ref"' EXIT
+    if TZ=UTC0 date -v+1M +%Y%m%d%H%M.%S >/dev/null 2>&1; then
+      skew_touch="$(TZ=UTC0 date -v+"$skew_minutes"M +%Y%m%d%H%M.%S)"
+    else
+      skew_touch="$(TZ=UTC0 date -d "+$skew_minutes minutes" +%Y%m%d%H%M.%S)"
+    fi
+    if ! TZ=UTC0 touch -t "$skew_touch" "$future_ref" 2>/dev/null; then
+      echo "backup: --check-fresh: cannot date the reference file for the clock check; refusing to pass the stamp" >&2
+      exit 1
+    fi
+    if find "$stamp" -newer "$future_ref" | grep -q .; then
+      echo "backup: --check-fresh: the stamp $stamp is dated in the future (clock skew or a manual touch); check the host clock" >&2
+      exit 1
+    fi
     echo "ok: $(cat "$stamp")"
     exit 0
   fi
