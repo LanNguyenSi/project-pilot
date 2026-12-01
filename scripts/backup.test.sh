@@ -820,5 +820,87 @@ minutes_ahead_touch() {
   fi
 }
 
+# (t15) the skew is 5 minutes, not more: a stamp dated 4 minutes ahead is inside the
+#     margin and still passes (skew 2 would refuse it)
+{
+  d="$WORKDIR/t15"; mkdir -p "$d"
+  echo "2026-01-01T00:00:00Z project-pilot-x.dump" > "$d/.last-success"
+  touch -t "$(minutes_ahead_touch 4)" "$d/.last-success"
+  run_check "$d" "-"
+  m1=0; grep -q '^ok: ' <<< "$out_text" && m1=1
+  if [ "$rc" = 0 ] && [ "$m1" = 1 ]; then
+    pass "(t15) --check-fresh: a stamp dated 4 min ahead (inside the 5 min margin) -> 0"
+  else
+    fail "(t15) 4-min-ahead stamp: rc=$rc out='$out_text'"
+  fi
+}
+
+# (t16) and not less: a stamp dated 6 minutes ahead is beyond the 5 minute margin and
+#     is refused with the future message (skew 30 would pass it)
+{
+  d="$WORKDIR/t16"; mkdir -p "$d"
+  echo "2026-01-01T00:00:00Z project-pilot-x.dump" > "$d/.last-success"
+  touch -t "$(minutes_ahead_touch 6)" "$d/.last-success"
+  run_check "$d" "-"
+  m1=0; grep -q "in the future" <<< "$out_text" && m1=1
+  if [ "$rc" = 1 ] && [ "$m1" = 1 ]; then
+    pass "(t16) --check-fresh: a stamp dated 6 min ahead (beyond the 5 min margin) -> 1 with the future message"
+  else
+    fail "(t16) 6-min-ahead stamp: rc=$rc out='$out_text'"
+  fi
+}
+
+# (t17) a read-only BACKUP_DIR does not fail the check: the reference file for the
+#     clock check falls back to the temp directory mktemp chooses (TMPDIR here, a
+#     test-owned directory), and neither directory keeps a reference file afterwards.
+#     Skipped as root, where the directory mode is ignored.
+{
+  d="$WORKDIR/t17"; mkdir -p "$d"
+  echo "2026-01-01T00:00:00Z project-pilot-x.dump" > "$d/.last-success"
+  tmpd="$WORKDIR/t17-tmp"; mkdir -p "$tmpd"
+  if [ "$(id -u)" = 0 ]; then
+    pass "(t17) --check-fresh: a read-only BACKUP_DIR falls back to a writable temp dir (skipped: running as root, the mode is ignored)"
+  else
+    chmod 555 "$d"
+    # shellcheck disable=SC2012
+    before="$(ls -A "$tmpd" | sort)"
+    run_check "$d" "-" TMPDIR="$tmpd"; r1=$rc
+    chmod 755 "$d"
+    m1=0; grep -q '^ok: ' <<< "$out_text" && m1=1
+    left=0
+    find "$d" -maxdepth 1 -name '.check-fresh-ref.*' | grep -q . && left=1
+    find "$tmpd" -maxdepth 1 -name '.check-fresh-ref.*' | grep -q . && left=1
+    # shellcheck disable=SC2012
+    after="$(ls -A "$tmpd" | sort)"
+    if [ "$r1" = 0 ] && [ "$m1" = 1 ] && [ "$left" = 0 ] && [ "$before" = "$after" ]; then
+      pass "(t17) --check-fresh: read-only BACKUP_DIR -> 0, reference file falls back to TMPDIR, nothing left behind"
+    else
+      fail "(t17) read-only BACKUP_DIR: rc=$r1 out='$out_text' left=$left before='$before' after='$after'"
+    fi
+  fi
+}
+
+# (t18) the clock check is timezone-independent: with TZ=Europe/Berlin exported (a
+#     zone whose wall clock is never UTC, and a repeated hour once a year), date and
+#     touch -t still agree on now plus 5 minutes, so a fresh stamp passes and a stamp
+#     6 minutes ahead is refused
+{
+  d="$WORKDIR/t18"; mkdir -p "$d"
+  echo "2026-01-01T00:00:00Z project-pilot-x.dump" > "$d/.last-success"
+  run_check "$d" "-" TZ=Europe/Berlin; r1=$rc
+  m1=0; grep -q '^ok: ' <<< "$out_text" && m1=1
+  # The stamp is dated by the test shell (its own zone), which only fixes the epoch
+  # of the mtime; the check must reach the same verdict whatever TZ it reads the
+  # clock in, which is what this case pins.
+  touch -t "$(minutes_ahead_touch 6)" "$d/.last-success"
+  run_check "$d" "-" TZ=Europe/Berlin; r2=$rc
+  m2=0; grep -q "in the future" <<< "$out_text" && m2=1
+  if [ "$r1" = 0 ] && [ "$m1" = 1 ] && [ "$r2" = 1 ] && [ "$m2" = 1 ]; then
+    pass "(t18) --check-fresh under TZ=Europe/Berlin: fresh stamp -> 0, 6 min ahead -> 1"
+  else
+    fail "(t18) check under a non-UTC TZ: $r1(m$m1) $r2(m$m2)"
+  fi
+}
+
 echo "backup tests: $pass_count passed, $fail_count failed"
 [ "$fail_count" -eq 0 ]
