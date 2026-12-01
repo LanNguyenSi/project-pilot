@@ -696,5 +696,129 @@ done
   fi
 }
 
+# minutes_ahead_touch <minutes>: a touch -t stamp for that many minutes after now,
+# seconds included (BSD date first, GNU date as the fallback, like minutes_ago_touch).
+minutes_ahead_touch() {
+  if date -v+1M +%Y%m%d%H%M.%S >/dev/null 2>&1; then
+    date -v+"$1"M +%Y%m%d%H%M.%S
+  else
+    date -d "+$1 minutes" +%Y%m%d%H%M.%S
+  fi
+}
+
+# (t8) --check-fresh with a symlink to a fresh stamp: refused with exit 1 and a
+#     message naming the symlink, no docker call
+{
+  d="$WORKDIR/t8"; mkdir -p "$d"
+  echo "2026-01-01T00:00:00Z project-pilot-x.dump" > "$d/other-stamp"
+  ln -s other-stamp "$d/.last-success"
+  run_check "$d" "-"
+  m1=0; grep -q "symlink" <<< "$out_text" && m1=1
+  u=0; [ -s "$FAKE_DOCKER_LOG" ] && u=1
+  if [ "$rc" = 1 ] && [ "$m1" = 1 ] && [ "$u" = 0 ]; then
+    pass "(t8) --check-fresh: a symlink to a fresh stamp -> 1 naming the symlink"
+  else
+    fail "(t8) symlink to fresh: rc=$rc out='$out_text' docker=$u"
+  fi
+}
+
+# (t9) a symlink to a stale stamp is refused as a symlink (the refusal comes before
+#     any age judgement, so the message names the symlink, not the age)
+{
+  d="$WORKDIR/t9"; mkdir -p "$d"
+  echo "2020-01-01T00:00:00Z project-pilot-20200101_000000.dump" > "$d/other-stamp"
+  touch -t 202001010000 "$d/other-stamp"
+  ln -s other-stamp "$d/.last-success"
+  run_check "$d" "-"
+  m1=0; grep -q "symlink" <<< "$out_text" && m1=1
+  w1=0; grep -q "older than" <<< "$out_text" && w1=1
+  if [ "$rc" = 1 ] && [ "$m1" = 1 ] && [ "$w1" = 0 ]; then
+    pass "(t9) --check-fresh: a symlink to a stale stamp -> 1 naming the symlink, not the age"
+  else
+    fail "(t9) symlink to stale: rc=$rc out='$out_text'"
+  fi
+}
+
+# (t10) a dangling symlink is refused as a symlink (not reported as a missing stamp)
+{
+  d="$WORKDIR/t10"; mkdir -p "$d"
+  ln -s no-such-file "$d/.last-success"
+  run_check "$d" "-"
+  m1=0; grep -q "symlink" <<< "$out_text" && m1=1
+  w1=0; grep -q "no last-success stamp" <<< "$out_text" && w1=1
+  if [ "$rc" = 1 ] && [ "$m1" = 1 ] && [ "$w1" = 0 ]; then
+    pass "(t10) --check-fresh: a dangling symlink -> 1 naming the symlink, not a missing stamp"
+  else
+    fail "(t10) dangling symlink: rc=$rc out='$out_text'"
+  fi
+}
+
+# (t11) a directory named .last-success is refused: not a regular file
+{
+  d="$WORKDIR/t11"; mkdir -p "$d/.last-success"
+  run_check "$d" "-"
+  m1=0; grep -q "not a regular file" <<< "$out_text" && m1=1
+  if [ "$rc" = 1 ] && [ "$m1" = 1 ]; then
+    pass "(t11) --check-fresh: a directory named .last-success -> 1 naming it as not a regular file"
+  else
+    fail "(t11) directory stamp: rc=$rc out='$out_text'"
+  fi
+}
+
+# (t12) a stamp dated 1 h into the future is refused with the future message (a
+#     future mtime is younger than every -mmin threshold, so it must not pass)
+{
+  d="$WORKDIR/t12"; mkdir -p "$d"
+  echo "2026-01-01T00:00:00Z project-pilot-x.dump" > "$d/.last-success"
+  touch -t "$(minutes_ahead_touch 60)" "$d/.last-success"
+  run_check "$d" "-"
+  m1=0; grep -q "in the future" <<< "$out_text" && m1=1
+  if [ "$rc" = 1 ] && [ "$m1" = 1 ]; then
+    pass "(t12) --check-fresh: a stamp dated 1 h ahead -> 1 naming the future date"
+  else
+    fail "(t12) future stamp: rc=$rc out='$out_text'"
+  fi
+}
+
+# (t13) a stamp 1 minute into the future (within the 5 minute clock-skew margin)
+#     still passes with its ok: line
+{
+  d="$WORKDIR/t13"; mkdir -p "$d"
+  echo "2026-01-01T00:00:00Z project-pilot-x.dump" > "$d/.last-success"
+  touch -t "$(minutes_ahead_touch 1)" "$d/.last-success"
+  run_check "$d" "-"
+  m1=0; grep -q '^ok: ' <<< "$out_text" && m1=1
+  if [ "$rc" = 0 ] && [ "$m1" = 1 ]; then
+    pass "(t13) --check-fresh: a stamp dated 1 min ahead (inside the margin) -> 0"
+  else
+    fail "(t13) within-skew stamp: rc=$rc out='$out_text'"
+  fi
+}
+
+# (t14) no temp file is left in BACKUP_DIR by a check run: the directory listing is
+#     identical before and after a passing check and after a refused one (the
+#     reference file for the clock check lives in BACKUP_DIR and is removed)
+{
+  d="$WORKDIR/t14"
+  run_backup "$d"
+  # Names are machine-generated, so ls is safe for the listing comparison.
+  # shellcheck disable=SC2012
+  before="$(ls -A "$d" | sort)"
+  run_check "$d" "-"; r1=$rc
+  # shellcheck disable=SC2012
+  after_pass="$(ls -A "$d" | sort)"
+  touch -t "$(minutes_ahead_touch 60)" "$d/.last-success"
+  run_check "$d" "-"; r2=$rc
+  # shellcheck disable=SC2012
+  after_refuse="$(ls -A "$d" | sort)"
+  left=0; find "$d" -maxdepth 1 -name '.check-fresh-ref.*' | grep -q . && left=1
+  if [ -n "$before" ] && [ "$r1" = 0 ] && [ "$r2" = 1 ] \
+    && [ "$before" = "$after_pass" ] && [ "$before" = "$after_refuse" ] && [ "$left" = 0 ]; then
+    pass "(t14) --check-fresh: leaves no temp file in BACKUP_DIR (listing identical after pass and refusal)"
+  else
+    fail "(t14) check leaves a file: r1=$r1 r2=$r2 left=$left before='$before' after_pass='$after_pass' after_refuse='$after_refuse'"
+  fi
+}
+
 echo "backup tests: $pass_count passed, $fail_count failed"
 [ "$fail_count" -eq 0 ]
