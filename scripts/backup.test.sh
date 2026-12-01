@@ -891,7 +891,8 @@ minutes_ahead_touch() {
   m1=0; grep -q '^ok: ' <<< "$out_text" && m1=1
   # The stamp is dated by the test shell (its own zone), which only fixes the epoch
   # of the mtime; the check must reach the same verdict whatever TZ it reads the
-  # clock in, which is what this case pins.
+  # clock in. Outside a DST transition this case passes with or without TZ=UTC0 on
+  # the clock calls; (t19) pins that they run in UTC.
   touch -t "$(minutes_ahead_touch 6)" "$d/.last-success"
   run_check "$d" "-" TZ=Europe/Berlin; r2=$rc
   m2=0; grep -q "in the future" <<< "$out_text" && m2=1
@@ -899,6 +900,32 @@ minutes_ahead_touch() {
     pass "(t18) --check-fresh under TZ=Europe/Berlin: fresh stamp -> 0, 6 min ahead -> 1"
   else
     fail "(t18) check under a non-UTC TZ: $r1(m$m1) $r2(m$m2)"
+  fi
+}
+
+# (t19) the clock calls of the check run under TZ=UTC0 whatever TZ the caller
+#     exports: date and touch are wrapped by stubs that record their TZ and then run
+#     the real binaries, and every recorded value must be UTC0
+{
+  d="$WORKDIR/t19"; mkdir -p "$d"
+  echo "2026-01-01T00:00:00Z project-pilot-x.dump" > "$d/.last-success"
+  tzbin="$WORKDIR/t19-bin"; mkdir -p "$tzbin"
+  tzlog="$WORKDIR/t19-tz.log"; : > "$tzlog"
+  real_date="$(command -v date)"; real_touch="$(command -v touch)"
+  for tool in date touch; do
+    if [ "$tool" = date ]; then real="$real_date"; else real="$real_touch"; fi
+    # shellcheck disable=SC2016 # ${TZ-unset} and "$@" expand when the stub runs, not here
+    printf '#!/usr/bin/env bash\nprintf "%%s %%s\\n" %s "${TZ-unset}" >> "%s"\nexec "%s" "$@"\n' \
+      "$tool" "$tzlog" "$real" > "$tzbin/$tool"
+    chmod +x "$tzbin/$tool"
+  done
+  run_check "$d" "-" TZ=Europe/Berlin PATH="$tzbin:$FAKE_BIN:$PATH"
+  dates=$(grep -c '^date ' "$tzlog" || true); touches=$(grep -c '^touch ' "$tzlog" || true)
+  non_utc=$(grep -vc ' UTC0$' "$tzlog" || true)
+  if [ "$rc" = 0 ] && [ "$dates" -ge 1 ] && [ "$touches" -ge 1 ] && [ "$non_utc" = 0 ]; then
+    pass "(t19) --check-fresh runs date and touch under TZ=UTC0 when TZ=Europe/Berlin is exported"
+  else
+    fail "(t19) clock calls not all under TZ=UTC0: rc=$rc dates=$dates touches=$touches non-UTC0=$non_utc ($(tr '\n' ';' < "$tzlog"))"
   fi
 }
 
