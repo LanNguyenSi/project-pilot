@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+
+- README overview opens with the problem (three separate tools, one login and overview); the backend and frontend stack detail now lives in `docs/architecture.md`. Docs only, no operator step.
+
 ### Fixed
 
 - **Magic Fill on `/forge/create` works again, and says why when it is off.** project-forge put `/api/ai-assist` behind a signed-in session, so pilot's keyless proxy got a 401, the capabilities probe turned that into "disabled", and the panel disappeared without a word. Both `GET /api/forge/ai-assist/capabilities` and `POST /api/forge/ai-assist/magic-fill` now call `/api/v1/ai-assist` with the user's stored Project Forge key (`X-API-Key`), like every other forge route, and share its 60 s timeout. The capabilities answer carries a `reason` when pilot cannot use forge (`no_credential`, `credential_rejected`, `credential_unreadable` for a stored key that can no longer be decrypted, `unavailable`; still HTTP 200; a disabled answer from forge itself passes through without one), and the page shows a hint with a link to Settings for the first three instead of hiding the panel. `forgeRequest` now keeps the real status of a non-JSON error body (an HTML 404 from a forge without the route) and treats a 2xx with an unparseable body as an error. A magic-fill call without a stored key answers the "Project Forge not configured" message, and a key forge rejects answers a 502 telling the user to check the key in Settings. Upgrade note: this needs a project-forge version that serves `/api/v1/ai-assist`, so deploy project-forge first; until then the panel stays hidden, and users need a Project Forge key in Settings.

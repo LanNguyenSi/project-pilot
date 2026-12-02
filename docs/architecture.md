@@ -15,8 +15,8 @@ project-pilot/
 
 project-pilot keeps business logic in the three services. The backend owns only user accounts and sessions, GitHub sign-in that registers the user with each service, encrypted service credentials, and forge task snapshots used to hand generated tasks to agent-tasks. All other calls are forwarded.
 
-- **Backend** authenticates users (email/password or GitHub, see [GitHub sign-in](configuration.md#github-sign-in)), stores encrypted service credentials, keeps forge task snapshots for migration, and forwards requests (including the relay-install SSE stream) to downstream APIs.
-- **Frontend** provides a unified dark-mode UI across all services.
+- **Backend** is a Hono API with Zod-validated inputs. It authenticates users (email/password or GitHub, see [GitHub sign-in](configuration.md#github-sign-in)), stores encrypted service credentials, keeps forge task snapshots for migration, and forwards requests (including the relay-install SSE stream) to downstream APIs.
+- **Frontend** is a Next.js 15 app and provides a unified dark-mode UI across all services.
 - **MCP** exposes 18 tools for AI agent integration over stdio.
 
 The MCP server is a separate client of the three services and uses keys from its own environment, not the credentials stored in the backend.
