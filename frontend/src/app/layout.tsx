@@ -232,8 +232,16 @@ const fontMonoVietnamese = localFont({
   display: "swap",
 });
 
+// Every route publishes its own title (a segment `layout.tsx` next to the page
+// or a `metadata` export on the page itself); the template turns each of those
+// into "<page> | project-pilot" so browser tabs, history entries and
+// screen-reader window lists name the current page. Routes without a segment
+// title (`/`) fall back to `default`.
 export const metadata: Metadata = {
-  title: "project-pilot",
+  title: {
+    default: "project-pilot",
+    template: "%s | project-pilot",
+  },
   description: "Unified control plane for project lifecycle",
 };
 

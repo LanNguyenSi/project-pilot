@@ -1,4 +1,8 @@
+import type { Metadata } from "next";
 import { Button, Card } from "@/components/ui";
+
+// Server component: the title rides along here instead of a sibling layout.
+export const metadata: Metadata = { title: "Sign-in error" };
 
 // Friendly landing page for the OAuth callback's error redirects
 // (/auth/error?reason=...). Without it every reason 404s.
