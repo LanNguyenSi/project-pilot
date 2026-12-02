@@ -1,11 +1,18 @@
 // @vitest-environment jsdom
 //
 // Every route names itself in the browser tab: one row per route, each row
-// importing the module that publishes the segment title (a server `layout.tsx`
-// beside a client page, or the page itself where the page is already a server
-// component) and asserting both that title and the document title the root
-// layout's template composes out of it. `/` is the one route with no segment
-// title: it shows the root default.
+// carrying the metadata chain Next assembles for it (root layout, every
+// segment layout, the leaf page) and asserting both the name the segment
+// publishes for itself and the document title that chain resolves to. `/` is
+// the one route with no segment title: it shows the root default.
+//
+// The chain walk below mirrors next 15.5's metadata resolution
+// (resolve-metadata.js accumulateMetadata + resolvers/resolve-title.js) for
+// the title key: a segment runs its own title through the template stashed
+// by the nearest ancestor that declared one, a template-only or templated
+// object keeps a template stashed for its descendants, and a plain-string
+// title resets the stash to nothing, so descendants that publish their own
+// title must re-declare the template. The rule test enforces exactly that.
 //
 // The jsdom environment is for the hook at the bottom: a route whose title is
 // only known after a request writes document.title itself.
@@ -23,6 +30,7 @@ vi.mock("next/font/local", () => {
   return { default: font, localFont: font };
 });
 
+import { APP_NAME, TITLE_TEMPLATE } from "../src/lib/app-title";
 import { metadata as rootMeta } from "../src/app/layout";
 import { metadata as dashboardMeta } from "../src/app/(app)/dashboard/layout";
 import { metadata as deploysMeta } from "../src/app/(app)/deploys/layout";
@@ -53,74 +61,132 @@ function walk(dir: string, files: string[] = []): string[] {
   return files;
 }
 
-/**
- * The finished title of a segment that opts out of templating. Next's public
- * `Title` type spells the object form `{ default?, template? }`; `absolute` is
- * the third form resolveMetadata accepts, so it is read through a local shape.
- */
-function absoluteTitle(meta: Metadata): string | null {
-  const title = meta.title as { absolute?: string } | string | null | undefined;
-  return title && typeof title === "object" && typeof title.absolute === "string"
-    ? title.absolute
-    : null;
-}
+// A segment without a metadata export still occupies a slot in the chain
+// Next walks (its layout file, or the missing one, is one item), so chains
+// below use null for those.
+type Chain = (Metadata | null)[];
 
 /**
- * The name a segment publishes for itself. A plain title is that name and Next
- * runs it through the nearest template; `absolute` is already the finished
- * title, and it is only used for segments too deep for the root template to
- * reach, so its name is what is left once the suffix comes off.
+ * The name a segment publishes for itself: a plain title, or the `default`
+ * of a `{ default, template }` object. Anything else (an `absolute` title, a
+ * template-only object) is not a name and fails the row.
  */
 function publishedName(meta: Metadata): string {
-  const absolute = absoluteTitle(meta);
-  if (absolute !== null) return absolute.replace(/ \| project-pilot$/, "");
-  if (typeof meta.title === "string") return meta.title;
-  throw new Error(`unexpected title shape: ${JSON.stringify(meta.title)}`);
+  const title = meta.title;
+  if (typeof title === "string") return title;
+  if (title && typeof title === "object" && "default" in title && typeof title.default === "string") {
+    return title.default;
+  }
+  throw new Error(`unexpected title shape: ${JSON.stringify(title)}`);
 }
 
-/** The document title the browser ends up showing for a segment's metadata. */
-function tabTitle(meta: Metadata): string {
-  return absoluteTitle(meta) ?? rootTitle.template.replace("%s", publishedName(meta));
+/** The metadata of the route's own (deepest) carrier. */
+function segmentMeta(chain: Chain): Metadata {
+  for (let i = chain.length - 1; i >= 0; i--) {
+    const meta = chain[i];
+    if (meta) return meta;
+  }
+  throw new Error("chain without a carrier");
 }
 
-// One row per route except `/`, which has no segment title of its own. The two
-// `/create` routes publish `absolute` instead of a bare name: Next does not
-// propagate a template past the segment that carries it, and both of them sit
-// under a parent segment that already publishes a title.
-const ROUTES: { route: string; meta: Metadata; title: string; documentTitle: string }[] = [
-  { route: "/dashboard", meta: dashboardMeta, title: "Dashboard", documentTitle: "Dashboard | project-pilot" },
-  { route: "/deploys", meta: deploysMeta, title: "Deploys", documentTitle: "Deploys | project-pilot" },
-  { route: "/forge", meta: forgeMeta, title: "Forge", documentTitle: "Forge | project-pilot" },
-  { route: "/forge/create", meta: forgeCreateMeta, title: "New project", documentTitle: "New project | project-pilot" },
-  { route: "/settings", meta: settingsMeta, title: "Settings", documentTitle: "Settings | project-pilot" },
-  { route: "/tasks", meta: tasksMeta, title: "Tasks", documentTitle: "Tasks | project-pilot" },
-  { route: "/tasks/[projectId]", meta: projectMeta, title: "Project", documentTitle: "Project | project-pilot" },
-  { route: "/tasks/[projectId]/create", meta: taskCreateMeta, title: "New task", documentTitle: "New task | project-pilot" },
-  { route: "/security", meta: securityMeta, title: "Security", documentTitle: "Security | project-pilot" },
-  { route: "/login", meta: loginMeta, title: "Sign in", documentTitle: "Sign in | project-pilot" },
-  { route: "/auth/error", meta: authErrorMeta, title: "Sign-in error", documentTitle: "Sign-in error | project-pilot" },
-  { route: "/forgot-password", meta: forgotMeta, title: "Reset password", documentTitle: "Reset password | project-pilot" },
-  { route: "/reset-password", meta: resetMeta, title: "Set new password", documentTitle: "Set new password | project-pilot" },
-  { route: "/styleguide", meta: styleguideMeta, title: "Design system", documentTitle: "Design system | project-pilot" },
+/**
+ * The document title the browser shows for a metadata chain, following the
+ * rule Next 15.5 applies: the last title export wins, run through the
+ * template stashed by the nearest ancestor that declared one (`%s` replaced
+ * with the name, every occurrence); a title export that declares no template
+ * leaves nothing stashed for the segments below it. The two leaf slots (leaf
+ * layout and page) do not restash, which is unobservable here because no
+ * page beside a titled layout exports its own title (rule test below).
+ */
+function resolveTabTitle(chain: Chain): string {
+  let stashedTemplate: string | null = null;
+  let resolvedTitle = "";
+  let resolvedTemplate: string | null = null;
+  for (let i = 0; i < chain.length; i++) {
+    const title = chain[i]?.title as
+      | string
+      | { default?: string; template?: string; absolute?: string }
+      | undefined;
+    if (title !== undefined) {
+      if (typeof title === "string") {
+        resolvedTitle = stashedTemplate ? stashedTemplate.replace(/%s/g, title) : title;
+        resolvedTemplate = null;
+      } else {
+        let resolved = "";
+        if (title.default !== undefined) {
+          resolved = stashedTemplate ? stashedTemplate.replace(/%s/g, title.default) : title.default;
+        }
+        if (title.absolute) resolved = title.absolute;
+        resolvedTitle = resolved;
+        resolvedTemplate = title.template ?? null;
+      }
+    }
+    if (i < chain.length - 2) stashedTemplate = resolvedTemplate;
+  }
+  return resolvedTitle;
+}
+
+// One row per route except `/`, which has no segment title of its own. The
+// segments whose title is a plain string sit under a parent that re-declared
+// the template (or directly under the root), so each resolves with the suffix.
+const ROUTES: { route: string; chain: Chain; title: string; documentTitle: string }[] = [
+  { route: "/dashboard", chain: [rootMeta, null, dashboardMeta, null], title: "Dashboard", documentTitle: "Dashboard | project-pilot" },
+  { route: "/deploys", chain: [rootMeta, null, deploysMeta, null], title: "Deploys", documentTitle: "Deploys | project-pilot" },
+  { route: "/forge", chain: [rootMeta, null, forgeMeta, null], title: "Forge", documentTitle: "Forge | project-pilot" },
+  { route: "/forge/create", chain: [rootMeta, null, forgeMeta, forgeCreateMeta, null], title: "New project", documentTitle: "New project | project-pilot" },
+  { route: "/settings", chain: [rootMeta, null, settingsMeta, null], title: "Settings", documentTitle: "Settings | project-pilot" },
+  { route: "/tasks", chain: [rootMeta, null, tasksMeta, null], title: "Tasks", documentTitle: "Tasks | project-pilot" },
+  { route: "/tasks/[projectId]", chain: [rootMeta, null, tasksMeta, projectMeta, null], title: "Project", documentTitle: "Project | project-pilot" },
+  { route: "/tasks/[projectId]/create", chain: [rootMeta, null, tasksMeta, projectMeta, taskCreateMeta, null], title: "New task", documentTitle: "New task | project-pilot" },
+  { route: "/security", chain: [rootMeta, null, null, securityMeta], title: "Security", documentTitle: "Security | project-pilot" },
+  { route: "/login", chain: [rootMeta, loginMeta, null], title: "Sign in", documentTitle: "Sign in | project-pilot" },
+  { route: "/auth/error", chain: [rootMeta, null, null, authErrorMeta], title: "Sign-in error", documentTitle: "Sign-in error | project-pilot" },
+  { route: "/forgot-password", chain: [rootMeta, null, forgotMeta], title: "Reset password", documentTitle: "Reset password | project-pilot" },
+  { route: "/reset-password", chain: [rootMeta, resetMeta, null], title: "Set new password", documentTitle: "Set new password | project-pilot" },
+  { route: "/styleguide", chain: [rootMeta, styleguideMeta, null], title: "Design system", documentTitle: "Design system | project-pilot" },
 ];
 
+/** Directories with a layout or page that exports metadata or generateMetadata. */
+function carrierDirs(): Map<string, string[]> {
+  const carriers = new Map<string, string[]>();
+  for (const file of walk(APP_ROOT)) {
+    const base = path.basename(file);
+    if (base !== "page.tsx" && base !== "layout.tsx") continue;
+    const source = fs.readFileSync(file, "utf8");
+    if (
+      !/export const metadata\b/.test(source) &&
+      !/export (async )?function generateMetadata\b/.test(source)
+    ) {
+      continue;
+    }
+    const dir = path.dirname(file);
+    carriers.set(dir, [...(carriers.get(dir) ?? []), base]);
+  }
+  return carriers;
+}
+
 describe("route document titles", () => {
+  it("names the app once and spells the suffix once", () => {
+    expect(APP_NAME).toBe("project-pilot");
+    expect(TITLE_TEMPLATE).toBe("%s | project-pilot");
+  });
+
   it("roots the app title with a default for / and a template for every other route", () => {
-    expect(rootTitle).toEqual({ default: "project-pilot", template: "%s | project-pilot" });
+    expect(rootTitle).toEqual({ default: APP_NAME, template: TITLE_TEMPLATE });
   });
 
   it("keeps / on the bare app name", () => {
-    expect(rootTitle.default).toBe("project-pilot");
-    // `/` publishes no segment title of its own, so nothing gets templated.
+    // `/` publishes no segment title of its own, so the root default shows.
+    expect(resolveTabTitle([rootMeta, null])).toBe("project-pilot");
     expect(ROUTES.some((row) => row.route === "/")).toBe(false);
   });
 
-  it.each(ROUTES)("$route publishes the segment title $title", ({ route, meta, title }) => {
-    expect(publishedName(meta), route).toBe(title);
+  it.each(ROUTES)("$route publishes the segment title $title", ({ route, chain, title }) => {
+    expect(publishedName(segmentMeta(chain)), route).toBe(title);
   });
 
-  it.each(ROUTES)("$route shows $documentTitle in the tab", ({ route, meta, documentTitle }) => {
-    expect(tabTitle(meta), route).toBe(documentTitle);
+  it.each(ROUTES)("$route shows $documentTitle in the tab", ({ route, chain, documentTitle }) => {
+    expect(resolveTabTitle(chain), route).toBe(documentTitle);
   });
 
   it("gives every route exactly one title carrier", () => {
@@ -128,17 +194,11 @@ describe("route document titles", () => {
     // above: every folder under src/app with a page must publish a title from
     // either its own page (only legal for a server page) or a sibling layout,
     // and never from both.
-    const carriers = new Map<string, string[]>();
-    for (const file of walk(APP_ROOT)) {
-      const base = path.basename(file);
-      if (base !== "page.tsx" && base !== "layout.tsx") continue;
-      const source = fs.readFileSync(file, "utf8");
-      if (!/export const metadata\b/.test(source)) continue;
-      const dir = path.dirname(file);
-      carriers.set(dir, [...(carriers.get(dir) ?? []), base]);
-      if (base === "page.tsx" && /^"use client";/m.test(source)) {
+    const carriers = carrierDirs();
+    for (const [dir, bases] of carriers) {
+      if (bases.includes("page.tsx") && /^"use client";/m.test(fs.readFileSync(path.join(dir, "page.tsx"), "utf8"))) {
         // A client page cannot export metadata: next build rejects it.
-        expect.fail(`${file} is a client page and exports metadata`);
+        expect.fail(`${path.relative(APP_ROOT, dir)}/page.tsx is a client page and exports metadata`);
       }
     }
     const pages = walk(APP_ROOT).filter((f) => path.basename(f) === "page.tsx");
@@ -148,6 +208,30 @@ describe("route document titles", () => {
       expect(carriers.get(dir) ?? [], path.relative(APP_ROOT, page)).toHaveLength(1);
     }
   });
+
+  it("re-declares the title template in every carrier with a carrier below it", () => {
+    // Next stashes a segment's template for its descendants only while that
+    // segment declares one; a plain-string title leaves the descendants with
+    // no template at all. So a carrier that has a descendant carrier must
+    // declare a template itself, or the descendant's tab title loses the
+    // suffix.
+    const carriers = carrierDirs();
+    for (const [dir, bases] of carriers) {
+      const hasCarrierBelow = [...carriers.keys()].some(
+        (other) => other !== dir && other.startsWith(dir + path.sep),
+      );
+      if (!hasCarrierBelow) continue;
+      for (const base of bases) {
+        const file = path.join(dir, base);
+        const source = fs.readFileSync(file, "utf8");
+        if (!/\btemplate\s*:/.test(source)) {
+          expect.fail(
+            `${path.relative(APP_ROOT, file)} has a title carrier below it but declares no title template`,
+          );
+        }
+      }
+    }
+  });
 });
 
 describe("useDocumentTitle", () => {
@@ -155,6 +239,11 @@ describe("useDocumentTitle", () => {
     document.title = "Project | project-pilot";
     renderHook(() => useDocumentTitle("Atlas Platform"));
     expect(document.title).toBe("Atlas Platform | project-pilot");
+  });
+
+  it("writes a name with replacement patterns literally", () => {
+    renderHook(() => useDocumentTitle("Cost $& Co $1"));
+    expect(document.title).toBe("Cost $& Co $1 | project-pilot");
   });
 
   it("leaves the segment title alone for an empty name", () => {

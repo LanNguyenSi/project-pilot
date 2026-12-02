@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import localFont from "next/font/local";
 import "./globals.css";
 import { Providers } from "./providers";
+import { APP_NAME, TITLE_TEMPLATE } from "@/lib/app-title";
 
 /*
  * Fonts are vendored under src/fonts (see the README there) and loaded
@@ -236,11 +237,14 @@ const fontMonoVietnamese = localFont({
 // or a `metadata` export on the page itself); the template turns each of those
 // into "<page> | project-pilot" so browser tabs, history entries and
 // screen-reader window lists name the current page. Routes without a segment
-// title (`/`) fall back to `default`.
+// title (`/`) fall back to `default`. Next resolves the template per segment
+// and a plain-string title stops it from reaching the segments below, so every
+// layout that has a titled segment below it re-declares TITLE_TEMPLATE; see
+// `lib/app-title` and `tests/route-titles.test.ts`.
 export const metadata: Metadata = {
   title: {
-    default: "project-pilot",
-    template: "%s | project-pilot",
+    default: APP_NAME,
+    template: TITLE_TEMPLATE,
   },
   description: "Unified control plane for project lifecycle",
 };
