@@ -339,8 +339,9 @@ export default function DeploysPage() {
     el?.focus();
     // The tablist scrolls sideways at narrow widths, so the newly selected tab can
     // be clipped inside it. focus() alone is not enough: scroll-on-focus treats a
-    // partly visible tab as visible and leaves it half clipped. "nearest" on both
-    // axes scrolls the tablist only, never the page. The typeof guard is there
+    // partly visible tab as visible and leaves it half clipped. inline "nearest"
+    // scrolls the tablist sideways, never the page; block "nearest" only scrolls
+    // the page vertically when the tab is off-screen, as focus() would. The typeof guard is there
     // because jsdom (and any pre-scrollIntoView DOM) has no such method.
     if (el && typeof el.scrollIntoView === "function") {
       el.scrollIntoView({ block: "nearest", inline: "nearest" });
