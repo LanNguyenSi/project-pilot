@@ -115,3 +115,42 @@ describe("forge wizard stepper reflow at 320 px", () => {
     expect(within(list).getAllByRole("listitem").filter((li) => li.getAttribute("aria-current") === "step")).toHaveLength(1);
   });
 });
+
+// The 1 px connector between two steps is a flex item that stretches to fill its
+// item. When the row wraps (which it does only below about 349 px) the last item
+// on the first line keeps a trailing connector that dangles at the row end,
+// pointing at a step that wrapped onto the next line. The connectors are hidden
+// by default and shown only from 360 px up, a breakpoint between the wrap zone and
+// 390 px, so no connector dangles in the wrap zone while every width from 390 px up
+// keeps its connectors exactly as before. jsdom has no layout, so the classes that
+// produce the rule are pinned.
+describe("forge wizard stepper connectors hidden while the row wraps", () => {
+  it("hides each connector below the breakpoint and shows it from 360 px up", async () => {
+    render(
+      <ToastProvider>
+        <CreateProjectPage />
+      </ToastProvider>,
+    );
+    const list = await screen.findByRole("list", { name: "Progress" });
+    // Three steps have two connectors between them, each the stretching flex div.
+    const connectors = Array.from(list.querySelectorAll("div")).filter((d) =>
+      classes(d as HTMLElement).includes("mx-3"),
+    );
+    expect(connectors).toHaveLength(2);
+    for (const conn of connectors) {
+      const c = classes(conn as HTMLElement);
+      // Hidden by default (so at 320 px it is gone, no dangling line)...
+      expect(c).toContain("hidden");
+      // ...and shown from a min-width breakpoint up, so 390 px and 1280 px keep it.
+      const shown = c.filter((k) => /^min-\[[^\]]+\]:(inline|block|flex)$/.test(k));
+      expect(shown).toHaveLength(1);
+      // It never becomes visible without that breakpoint (no bare block/flex).
+      expect(c).not.toContain("block");
+      expect(c).not.toContain("flex");
+      // Still the stretching 1 px line once shown, with its step-colour variant.
+      expect(c).toContain("flex-1");
+      expect(c).toContain("h-px");
+      expect(c.some((k) => /^(bg-accent-green|bg-surface-overlay)$/.test(k))).toBe(true);
+    }
+  });
+});

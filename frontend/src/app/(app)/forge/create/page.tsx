@@ -195,7 +195,14 @@ export default function CreateProjectPage() {
           the row wraps onto a second line instead of the list overflowing the
           viewport (each item keeps its content-based minimum width, so no label is
           ever clipped, truncated or hidden from the accessible name). From 390 px
-          up all three items still fit one row, so the visual is unchanged there. */}
+          up all three items still fit one row, so the visual is unchanged there.
+          Connector rule: the 1 px line between two steps is a flex item that
+          stretches to fill its item, so when the last item of a wrapped row keeps
+          a trailing connector that connector dangles at the row end pointing at a
+          step that wrapped onto the next line. The row is a single line from about
+          349 px up, so each connector is hidden below 360 px (and shown from there
+          up), which leaves no dangling connector in the wrap zone while every width
+          from 390 px up keeps its connectors exactly as before. */}
       <ol className="flex w-full flex-wrap items-center gap-0 gap-y-2 mb-8 max-w-md list-none" aria-label="Progress">
         {steps.map((step, i) => {
           const isCompleted = i < currentStep;
@@ -230,7 +237,7 @@ export default function CreateProjectPage() {
                 {isCompleted && <span id={stateId} className="sr-only">completed</span>}
               </div>
               {i < steps.length - 1 && (
-                <div className={`flex-1 h-px mx-3 ${i < currentStep ? "bg-accent-green" : "bg-surface-overlay"}`} />
+                <div className={`hidden min-[360px]:block flex-1 h-px mx-3 ${i < currentStep ? "bg-accent-green" : "bg-surface-overlay"}`} />
               )}
             </li>
           );
