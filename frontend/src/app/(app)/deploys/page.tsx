@@ -588,16 +588,23 @@ export default function DeploysPage() {
                   const isActive = d.status === "running" || d.status === "deploying";
                   return (
                     // Row reflow: the five columns (status, app/server, commit,
-                    // duration, timestamp) need about 360 px in a row, which used
-                    // to widen the page at 320 px (measured document scrollWidth
-                    // 360 at 320). The row now wraps: flex-wrap lets the meta
-                    // columns fall onto a second line below the app/server span,
-                    // min-w-0 + truncate lets that span shrink instead of forcing
-                    // the row wide (with the full text in the title tooltip), and
-                    // shrink-0 keeps each meta column at its full size on whichever
-                    // line it lands on. The row is still the whole click target and
-                    // every width from 390 px up (where all five columns share one
-                    // line) looks exactly as before.
+                    // duration, timestamp) need about 360 px in one line, which used
+                    // to widen the page (measured document scrollWidth 360 at a
+                    // 320 px viewport). The row wraps (flex-wrap) and the commit,
+                    // duration and timestamp live in one group whose flex basis is
+                    // the whole row below sm (640 px), so below sm the group drops
+                    // onto a second line and the app/server span has the first line
+                    // to itself: 162 to 196 px wide at 320 px and 232 to 266 px at
+                    // 390 px, one readable line per name (without the group the
+                    // span shared the line with the meta columns and came out 32 to
+                    // 82 px wide at 390 px, each name broken over up to five lines).
+                    // From sm up the group shrinks back to its content
+                    // (sm:basis-auto) and all five columns share one line, 638 to
+                    // 732 px for the span at 1280 px, as before. min-w-0 + truncate
+                    // keeps an over-long app name ellipsised (the whole text stays
+                    // in the title) instead of widening the row, and shrink-0 keeps
+                    // every meta column its own size on whichever line it lands on.
+                    // The row is still the whole click target.
                     <div
                       key={d.id}
                       onClick={() => void handleViewLogs(d)}
@@ -611,15 +618,17 @@ export default function DeploysPage() {
                       <span className="min-w-0 flex-1 truncate text-sm text-content-primary" title={`${d.app} on ${d.server}`}>
                         {d.app} <span className="text-content-tertiary">on</span> {d.server}
                       </span>
-                      <span className="shrink-0 text-xs text-content-tertiary font-mono">
-                        {d.commitAfter?.slice(0, 7) || "·"}
-                      </span>
-                      <span className="shrink-0 text-xs text-content-tertiary">
-                        {d.duration ? `${(d.duration / 1000).toFixed(1)}s` : "·"}
-                      </span>
-                      <span className="shrink-0 text-xs text-content-tertiary">
-                        {new Date(d.createdAt).toLocaleString()}
-                      </span>
+                      <div className="flex basis-full items-center gap-x-4 sm:basis-auto">
+                        <span className="shrink-0 text-xs text-content-tertiary font-mono">
+                          {d.commitAfter?.slice(0, 7) || "·"}
+                        </span>
+                        <span className="shrink-0 text-xs text-content-tertiary">
+                          {d.duration ? `${(d.duration / 1000).toFixed(1)}s` : "·"}
+                        </span>
+                        <span className="shrink-0 text-xs text-content-tertiary">
+                          {new Date(d.createdAt).toLocaleString()}
+                        </span>
+                      </div>
                     </div>
                   );
                 })}

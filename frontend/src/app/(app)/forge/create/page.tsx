@@ -202,8 +202,15 @@ export default function CreateProjectPage() {
           step that wrapped onto the next line. The row is a single line from about
           349 px up, so each connector is hidden below 360 px (and shown from there
           up), which leaves no dangling connector in the wrap zone while every width
-          from 390 px up keeps its connectors exactly as before. */}
-      <ol className="flex w-full flex-wrap items-center gap-0 gap-y-2 mb-8 max-w-md list-none" aria-label="Progress">
+          from 360 px up keeps its connectors exactly as before. The row still wraps
+          below 360 px: with both connectors hidden the three items need about
+          288 px and the list is 272 px wide at 320 px. Hiding a connector also
+          takes away the mx-3 space it carried, which left the "Configure" label
+          flush against the "2" circle at 320 px (measured gap 0), so the list keeps
+          a gap-x-3 below that breakpoint (measured 12 px column gap, 49 px from the
+          label to the next circle) and drops it from 360 px (min-[360px]:gap-x-0),
+          where the connectors' mx-3 spaces the steps by 24 px again. */}
+      <ol className="flex w-full flex-wrap items-center gap-x-3 min-[360px]:gap-x-0 gap-y-2 mb-8 max-w-md list-none" aria-label="Progress">
         {steps.map((step, i) => {
           const isCompleted = i < currentStep;
           const labelId = `forge-step-${step.key}-label`;
