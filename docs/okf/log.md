@@ -2,6 +2,23 @@
 
 <!-- Add new entries at the top, newest first. -->
 
+- 2026-12-02T15:11:21Z, credential-trust-boundary, forge-task-migration and request-gating-and-sessions
+  re-verified and re-stamped after `backend/src/routes/forge.ts` changed again (`forgeRequest`
+  parses error bodies tolerantly, the capabilities handler answers `credential_unreadable`).
+  Lines above the AI section grew by five and the limiter moved, so the citations were
+  re-pointed and re-read at HEAD: snapshot 112-119 and 116, link 166-172, `migrateForgeTasks`
+  178-189, limiters 100, 153 and 274; `getCredential` 28-29 is unchanged. No claim needed
+  correction.
+- 2026-12-02T15:02:25Z, credential-trust-boundary, forge-task-migration and request-gating-and-sessions
+  re-verified and re-stamped after `backend/src/routes/forge.ts` changed (the magic-fill
+  proxy and its capabilities probe now go through `forgeRequest` to `/api/v1/ai-assist`
+  with the user's stored key; the keyless `forgeAiRequest` is gone). The section grew by
+  two lines above and shrank below, so the `forge.ts` citations were re-pointed and
+  re-read at HEAD: `getCredential` 28-29, snapshot 107-114 and 111, link 161-167,
+  `migrateForgeTasks` 173-184, limiters 95, 148 and 257. The request-gating claim that
+  the magic-fill route is limited per user and the capabilities probe is not still holds;
+  the credential claim that `forgeRequest` reads the stored credential now also covers
+  the magic-fill proxy. No other claim needed correction.
 - 2026-12-02T12:35:19Z, Re-stamped after the recent merges; every claim of the stamped docs was re-verified against the merged change.
 - 2026-12-02T08:26:26Z, request-gating-and-sessions re-stamped after #242 (login bucket keyed per email and client IP with hashed keys, rate-limit store bounded at 10,000 buckets). #242 updated the doc's Rate limits section and its citations in the same commit, and they were checked in that PR's review. No further claim changed. Check: `npx -y okf-kit@0.23.0 check --require-anchors docs/okf`.
 - 2026-11-25T13:21:01Z, request-gating-and-sessions re-verified and re-stamped after the

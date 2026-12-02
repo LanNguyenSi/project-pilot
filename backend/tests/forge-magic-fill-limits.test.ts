@@ -19,6 +19,7 @@ vi.mock("../src/config/index.js", () => ({
 
 vi.mock("../src/services/credentials.js", () => ({
   getCredential: vi.fn(),
+  CredentialUnreadableError: class CredentialUnreadableError extends Error {},
 }));
 
 vi.mock("../src/services/forge-task-snapshot.js", () => ({
@@ -39,6 +40,7 @@ vi.mock("../src/middleware/auth.js", () => ({
   }),
 }));
 
+import { getCredential } from "../src/services/credentials.js";
 import { forge } from "../src/routes/forge.js";
 
 function magicFill(user: string, ip: string, prompt = "Build a todo app") {
@@ -55,6 +57,7 @@ function magicFill(user: string, ip: string, prompt = "Build a todo app") {
 
 describe("POST /forge/ai-assist/magic-fill rate limit", () => {
   beforeEach(() => {
+    vi.mocked(getCredential).mockResolvedValue("forge-api-key-abc");
     // The route proxies to the forge AI endpoint; answer it locally so the
     // only thing that can reject a call is the limiter. A fresh Response per
     // call: a consumed body cannot be json()-parsed twice.

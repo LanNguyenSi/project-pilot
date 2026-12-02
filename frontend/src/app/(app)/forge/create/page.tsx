@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import Link from "next/link";
 import { apiFetch } from "@/lib/api";
 import { Button, Card, ErrorBanner, Icon, Input, Textarea, useToast } from "@/components/ui";
 import { PageHeader } from "@/components/layout/PageHeader";
@@ -65,6 +66,21 @@ function isUsablePreview(value: unknown): value is Preview {
   );
 }
 
+const HINTS = {
+  no_credential: {
+    text: "Add your Project Forge API key to use AI Magic Fill.",
+    link: "Add it in Settings",
+  },
+  credential_rejected: {
+    text: "Project Forge rejected your API key, so AI Magic Fill is off.",
+    link: "Check the key in Settings",
+  },
+  credential_unreadable: {
+    text: "Your stored Project Forge key can no longer be read.",
+    link: "Re-enter it in Settings",
+  },
+} as const;
+
 export default function CreateProjectPage() {
   const { toast } = useToast();
   const [phase, setPhase] = useState<Phase>("form");
@@ -80,13 +96,30 @@ export default function CreateProjectPage() {
   const [repoUrl, setRepoUrl] = useState("");
 
   const [magicEnabled, setMagicEnabled] = useState(false);
+  // Why Magic Fill is off when the user can fix it: no forge key stored, it
+  // cannot be read, or forge rejected it. Any other reason keeps the panel hidden without a hint.
+  const [magicKeyIssue, setMagicKeyIssue] = useState<"no_credential" | "credential_rejected" | "credential_unreadable" | null>(null);
   const [magicPrompt, setMagicPrompt] = useState("");
   const [magicLoading, setMagicLoading] = useState(false);
 
   useEffect(() => {
-    apiFetch<{ enabled: boolean; features: { magicFill?: boolean } }>("/api/forge/ai-assist/capabilities")
-      .then((data) => setMagicEnabled(!!data.enabled && !!data.features?.magicFill))
-      .catch(() => setMagicEnabled(false));
+    apiFetch<{ enabled: boolean; features: { magicFill?: boolean }; reason?: string }>("/api/forge/ai-assist/capabilities")
+      .then((data) => {
+        const enabled = !!data.enabled && !!data.features?.magicFill;
+        setMagicEnabled(enabled);
+        setMagicKeyIssue(
+          !enabled &&
+            (data.reason === "no_credential" ||
+              data.reason === "credential_rejected" ||
+              data.reason === "credential_unreadable")
+            ? data.reason
+            : null,
+        );
+      })
+      .catch(() => {
+        setMagicEnabled(false);
+        setMagicKeyIssue(null);
+      });
   }, []);
 
   const currentStep = stepIndex(phase);
@@ -292,6 +325,20 @@ export default function CreateProjectPage() {
               Fill Form
             </Button>
           </div>
+        </Card>
+      )}
+
+      {/* Magic Fill hint: the panel is off because the user's forge key is
+          missing or was rejected, which they can fix in Settings. */}
+      {magicKeyIssue && (phase === "form" || phase === "generating") && (
+        <Card className="p-4 max-w-2xl mb-4 border-accent-amber/50">
+          <h2 className="text-sm font-semibold text-accent-amber mb-1">AI Magic Fill is not available</h2>
+          <p className="text-sm text-accent-amber">
+            {HINTS[magicKeyIssue].text}{" "}
+            <Link href="/settings" className="underline hover:text-accent-amber/80 transition-colors">
+              {HINTS[magicKeyIssue].link}
+            </Link>
+          </p>
         </Card>
       )}
 

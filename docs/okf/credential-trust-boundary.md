@@ -3,7 +3,7 @@ type: invariant
 title: Credential and identity trust boundaries
 description: SESSION_SECRET is the only key material for stored service credentials, and its only other reader is the HMAC key of the login known-device cookie; the GitHub access token is used for sign-in, forwarded once to the three module hosts and never stored; a failed module registration still signs the user in; the MCP server never touches the credential store.
 tags: [credentials, encryption, oauth, identity, mcp]
-timestamp: 2026-12-02T12:35:19Z
+timestamp: 2026-12-02T15:11:21Z
 sources:
   - backend/src/lib/crypto.ts
   - backend/src/config/index.ts
@@ -108,7 +108,7 @@ and its callers call it before their own `try` blocks:
 - `agentTasksRequest`, used by the `/api/tasks` proxy and the forge task
   migration (`backend/src/services/agent-tasks-client.ts:16-21#"getCredential(userId, "`),
 - `forgeRequest` in the forge proxy
-  (`backend/src/routes/forge.ts:26-27#"getCredential(userId, "`),
+  (`backend/src/routes/forge.ts:28-29#"getCredential(userId, "`),
 - `deployRequest` in the deploy proxy
   (`backend/src/routes/deploy.ts:88-89#"getCredential(userId, "`),
 - the `probe-vps` and `install-relay` handlers of the deploy proxy, which call
