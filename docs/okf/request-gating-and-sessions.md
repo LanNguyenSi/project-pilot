@@ -157,7 +157,7 @@ Eleven routes are limited, each per minute:
 - `POST /api/forge/ai-assist/magic-fill`, 10, also per signed-in user id, so
   one account cannot spend the operator's LLM key from many addresses; the
   cheap `GET /api/forge/ai-assist/capabilities` probe stays unlimited
-  (`backend/src/routes/forge.ts:259#"keyGenerator: userKey"`),
+  (`backend/src/routes/forge.ts:257#"keyGenerator: userKey"`),
 - `POST /api/deploy/install-relay`, 3, also per signed-in user id: one call
   streams a deploy-panel relay install that runs SSH on a third-party VPS for
   up to about ten minutes
@@ -173,8 +173,8 @@ Eleven routes are limited, each per minute:
 - `POST /api/forge/generate`, 5, also per signed-in user id, and
   `POST /api/forge/publish`, 5, also per signed-in user id: both spend the
   operator's AI and GitHub quota on project-forge and hold the request for up
-  to 60 s (`backend/src/routes/forge.ts:93#"keyGenerator: userKey"`,
-  `backend/src/routes/forge.ts:146#"keyGenerator: userKey"`).
+  to 60 s (`backend/src/routes/forge.ts:95#"keyGenerator: userKey"`,
+  `backend/src/routes/forge.ts:148#"keyGenerator: userKey"`).
 
 All per-user limits share one `userKey` generator defined once in
 `backend/src/middleware/rate-limit-keys.ts`.

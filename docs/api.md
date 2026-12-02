@@ -50,8 +50,8 @@ Project and claimable-task counts come from agent-tasks; server, online-server, 
 - `GET    /api/forge/preview?sessionId=` get preview data
 - `POST   /api/forge/publish` publish to GitHub
 - `POST   /api/forge/migrate-tasks` migrate a generated project's tasks into an agent-tasks team
-- `GET    /api/forge/ai-assist/capabilities` AI magic-fill availability (provider, model, features)
-- `POST   /api/forge/ai-assist/magic-fill` AI-assisted project form fill from a prompt
+- `GET    /api/forge/ai-assist/capabilities` AI magic-fill availability (provider, model, features; `reason` when disabled: `no_credential`, `credential_rejected`, `unavailable`), via the user's forge key
+- `POST   /api/forge/ai-assist/magic-fill` AI-assisted project form fill from a prompt, via the user's forge key (`/api/v1/ai-assist`)
 
 ## Tasks proxy (agent-tasks)
 

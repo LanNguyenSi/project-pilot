@@ -555,87 +555,138 @@ describe("forge routes", () => {
   // ==========================================================================
 
   describe("GET /ai-assist/capabilities", () => {
-    it("returns the enabled shape on success (no X-API-Key header sent)", async () => {
-      let capturedHeaders: Record<string, string> | undefined;
-      vi.stubGlobal(
-        "fetch",
-        vi.fn().mockImplementation((_url: string, init?: RequestInit) => {
-          capturedHeaders = init?.headers as Record<string, string>;
-          return Promise.resolve(
-            jsonResponse(200, {
-              enabled: true,
-              provider: "groq",
-              model: "llama3-8b-8192",
-              features: { magicFill: true, intakeEnrichment: true, postScaffoldReview: false },
-            }),
-          );
+    const disabled = { enabled: false, provider: null, model: null, features: { magicFill: false } };
+
+    it("passes the enabled shape through, calling /api/v1/ai-assist with the stored key", async () => {
+      const fetchMock = vi.fn().mockResolvedValue(
+        jsonResponse(200, {
+          enabled: true,
+          provider: "groq",
+          model: "llama3-8b-8192",
+          features: { magicFill: true, intakeEnrichment: true, postScaffoldReview: false },
         }),
       );
+      vi.stubGlobal("fetch", fetchMock);
 
       const res = await call("/ai-assist/capabilities");
       expect(res.status).toBe(200);
-      const body = await res.json();
-      expect(body).toEqual({
+      expect(await res.json()).toEqual({
         enabled: true,
         provider: "groq",
         model: "llama3-8b-8192",
         features: { magicFill: true, intakeEnrichment: true, postScaffoldReview: false },
       });
-      expect(capturedHeaders?.["X-API-Key"]).toBeUndefined();
-      // capabilities never touches credentials — the whole point of forgeAiRequest.
-      expect(mockGetCredential).not.toHaveBeenCalled();
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+      expect(url).toBe("https://forge.test/api/v1/ai-assist");
+      expect((init.headers as Record<string, string>)["X-API-Key"]).toBe("forge-api-key-abc");
+      expect(mockGetCredential).toHaveBeenCalledWith("user-1", "project-forge");
     });
 
-    it("degrades gracefully to disabled (still 200) when forge is unreachable", async () => {
+    it("answers no_credential (200) without calling forge when no key is stored", async () => {
+      mockGetCredential.mockResolvedValue(null);
+      const fetchMock = vi.fn();
+      vi.stubGlobal("fetch", fetchMock);
+
+      const res = await call("/ai-assist/capabilities");
+      expect(res.status).toBe(200);
+      expect(await res.json()).toEqual({ ...disabled, reason: "no_credential" });
+      expect(fetchMock).not.toHaveBeenCalled();
+    });
+
+    it.each([401, 403])("answers credential_rejected (200) when forge answers %i", async (status) => {
+      vi.stubGlobal("fetch", vi.fn().mockResolvedValue(jsonResponse(status, { ok: false, error: "nope" })));
+
+      const res = await call("/ai-assist/capabilities");
+      expect(res.status).toBe(200);
+      expect(await res.json()).toEqual({ ...disabled, reason: "credential_rejected" });
+      expect(consoleWarnSpy).toHaveBeenCalledWith(expect.stringContaining(String(status)));
+    });
+
+    it("answers unavailable (200) when forge answers 404 (not yet deployed), and warns with the status", async () => {
+      vi.stubGlobal("fetch", vi.fn().mockResolvedValue(jsonResponse(404, {})));
+
+      const res = await call("/ai-assist/capabilities");
+      expect(res.status).toBe(200);
+      expect(await res.json()).toEqual({ ...disabled, reason: "unavailable" });
+      expect(consoleWarnSpy).toHaveBeenCalledWith(expect.stringContaining("404"));
+    });
+
+    it("answers unavailable (200) when forge is unreachable", async () => {
       vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new Error("ECONNREFUSED")));
 
       const res = await call("/ai-assist/capabilities");
       expect(res.status).toBe(200);
-      const body = await res.json();
-      expect(body).toEqual({ enabled: false, provider: null, model: null, features: { magicFill: false } });
-      expect(consoleWarnSpy).toHaveBeenCalled();
+      expect(await res.json()).toEqual({ ...disabled, reason: "unavailable" });
+      expect(consoleWarnSpy).toHaveBeenCalledWith(expect.stringContaining("502"));
+    });
+
+    it("answers unavailable (200) when the forge call times out", async () => {
+      vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new DOMException("Aborted", "TimeoutError")));
+
+      const res = await call("/ai-assist/capabilities");
+      expect(res.status).toBe(200);
+      expect(await res.json()).toEqual({ ...disabled, reason: "unavailable" });
     });
   });
 
   // ==========================================================================
-  // POST /ai-assist/magic-fill — forgeAiRequest branch matrix (AC 5, 7)
+  // POST /ai-assist/magic-fill — forge branch matrix
   // ==========================================================================
 
   describe("POST /ai-assist/magic-fill", () => {
     const validBody = { prompt: "Build a todo app" };
 
-    it("happy path: returns AI-filled data without an X-API-Key header, 30s timeout", async () => {
-      let capturedHeaders: Record<string, string> | undefined;
-      let capturedSignal: unknown;
-      vi.stubGlobal(
-        "fetch",
-        vi.fn().mockImplementation((_url: string, init?: RequestInit) => {
-          capturedHeaders = init?.headers as Record<string, string>;
-          capturedSignal = init?.signal;
-          return Promise.resolve(
-            jsonResponse(200, {
-              ok: true,
-              data: { projectName: "todo-app", summary: "A todo app", features: ["Add tasks"] },
-              provider: "groq",
-              model: "llama3-8b-8192",
-            }),
-          );
+    it("happy path: POSTs the prompt to /api/v1/ai-assist with the stored key and passes the answer through", async () => {
+      const fetchMock = vi.fn().mockResolvedValue(
+        jsonResponse(200, {
+          ok: true,
+          data: { projectName: "todo-app", summary: "A todo app", features: ["Add tasks"] },
+          provider: "groq",
+          model: "llama3-8b-8192",
         }),
       );
+      vi.stubGlobal("fetch", fetchMock);
 
       const res = await postJson("/ai-assist/magic-fill", validBody);
       expect(res.status).toBe(200);
-      const body = await res.json();
-      expect(body).toEqual({
+      expect(await res.json()).toEqual({
         ok: true,
         data: { projectName: "todo-app", summary: "A todo app", features: ["Add tasks"] },
         provider: "groq",
         model: "llama3-8b-8192",
       });
-      expect(capturedHeaders?.["X-API-Key"]).toBeUndefined();
-      expect(capturedHeaders?.["Content-Type"]).toBe("application/json");
-      expect(capturedSignal).toBeInstanceOf(AbortSignal);
-      expect(mockGetCredential).not.toHaveBeenCalled();
+      const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+      expect(url).toBe("https://forge.test/api/v1/ai-assist");
+      expect(init.method).toBe("POST");
+      expect(JSON.parse(init.body as string)).toEqual({ prompt: "Build a todo app" });
+      const headers = init.headers as Record<string, string>;
+      expect(headers["X-API-Key"]).toBe("forge-api-key-abc");
+      expect(headers["Content-Type"]).toBe("application/json");
+      expect(init.signal).toBeInstanceOf(AbortSignal);
+      expect(mockGetCredential).toHaveBeenCalledWith("user-1", "project-forge");
+    });
+
+    it("answers the not-configured message with its status, without calling forge, when no key is stored", async () => {
+      mockGetCredential.mockResolvedValue(null);
+      const fetchMock = vi.fn();
+      vi.stubGlobal("fetch", fetchMock);
+
+      const res = await postJson("/ai-assist/magic-fill", validBody);
+      expect(res.status).toBe(400);
+      expect(await res.json()).toEqual({ error: "Project Forge not configured. Add your API key in Settings." });
+      expect(fetchMock).not.toHaveBeenCalled();
+    });
+
+    it.each([401, 403])("tells the user to check the forge key in Settings when forge answers %i", async (status) => {
+      vi.stubGlobal("fetch", vi.fn().mockResolvedValue(jsonResponse(status, { ok: false, error: "Unauthorized" })));
+
+      const res = await postJson("/ai-assist/magic-fill", validBody);
+      // 502, not the upstream 401/403: the user's pilot session is fine.
+      expect(res.status).toBe(502);
+      expect(await res.json()).toEqual({
+        error: "Project Forge rejected your API key. Check the Project Forge key in Settings.",
+      });
     });
 
     it("treats body.ok === false as an error even when the HTTP status is 200", async () => {
@@ -662,7 +713,7 @@ describe("forge routes", () => {
       const res = await postJson("/ai-assist/magic-fill", validBody);
       expect(res.status).toBe(500);
       const body = (await res.json()) as { error: string };
-      expect(body.error).toBe("Forge AI error: 500");
+      expect(body.error).toBe("Forge API error: 500");
     });
 
     it("returns 502 when fetch rejects with a generic network error", async () => {
@@ -683,7 +734,7 @@ describe("forge routes", () => {
       const res = await postJson("/ai-assist/magic-fill", validBody);
       expect(res.status).toBe(504);
       const body = (await res.json()) as { error: string };
-      expect(body.error).toBe("AI request timed out. Please try again.");
+      expect(body.error).toBe("Generation timed out. Please try again.");
     });
 
     it("returns 504 when AbortSignal.timeout() rejects with a TimeoutError DOMException", async () => {
@@ -696,7 +747,7 @@ describe("forge routes", () => {
       const res = await postJson("/ai-assist/magic-fill", validBody);
       expect(res.status).toBe(504);
       const body = (await res.json()) as { error: string };
-      expect(body.error).toBe("AI request timed out. Please try again.");
+      expect(body.error).toBe("Generation timed out. Please try again.");
     });
   });
 });

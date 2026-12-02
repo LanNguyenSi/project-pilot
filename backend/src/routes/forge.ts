@@ -23,10 +23,12 @@ const FORGE_URL = config.PROJECT_FORGE_URL;
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
+const FORGE_NOT_CONFIGURED = "Project Forge not configured. Add your API key in Settings.";
+
 async function forgeRequest<T>(userId: string, path: string, options?: RequestInit): Promise<{ ok: true; data: T } | { ok: false; error: string; status: number }> {
   const token = await getCredential(userId, "project-forge");
   if (!token) {
-    return { ok: false, error: "Project Forge not configured. Add your API key in Settings.", status: 400 };
+    return { ok: false, error: FORGE_NOT_CONFIGURED, status: 400 };
   }
 
   try {
@@ -196,54 +198,50 @@ forge.post("/migrate-tasks", zValidate("json", migrateSchema), async (c) => {
 });
 
 // ── AI Magic Fill ──────────────────────────────────────────────────────────
-// Proxies to project-forge's `/api/ai-assist` route. That route is public
-// (no X-API-Key) and reads its own LOCAL_AI_BASE_URL / GROQ_API_KEY /
-// OPENAI_API_KEY env on the forge side. We deliberately bypass
-// `forgeRequest` here: a user who hasn't configured a forge credential
-// yet can still try the magic-fill UI, and will only hit the credential
-// wall when they actually click Generate.
+// Proxies to project-forge's `/api/v1/ai-assist` route, authenticated like
+// every other forge call: `forgeRequest` sends the user's stored forge
+// credential as `X-API-Key`. These calls share its 60 s timeout; an LLM
+// completion can run well past 30 s, and cutting it short would only waste the
+// quota already spent.
 
-async function forgeAiRequest<T>(
-  path: string,
-  options?: RequestInit,
-): Promise<{ ok: true; data: T } | { ok: false; error: string; status: number }> {
-  try {
-    const res = await fetch(`${FORGE_URL}${path}`, {
-      ...options,
-      headers: {
-        "Content-Type": "application/json",
-        ...options?.headers,
-      },
-      signal: AbortSignal.timeout(30_000),
-    });
-    const body = await res.json() as T & { ok?: boolean; error?: string };
-    if (!res.ok || (body as any).ok === false) {
-      return { ok: false, error: (body as any).error || `Forge AI error: ${res.status}`, status: res.status };
-    }
-    return { ok: true, data: body };
-  } catch (err) {
-    if (isUpstreamTimeout(err)) {
-      return { ok: false, error: "AI request timed out. Please try again.", status: 504 };
-    }
-    return { ok: false, error: "Project Forge unreachable", status: 502 };
-  }
+const AI_ASSIST_PATH = "/api/v1/ai-assist";
+
+const FORGE_KEY_REJECTED_MESSAGE =
+  "Project Forge rejected your API key. Check the Project Forge key in Settings.";
+
+type CapabilitiesReason = "no_credential" | "credential_rejected" | "unavailable";
+
+function disabledCapabilities(reason: CapabilitiesReason) {
+  return { enabled: false, provider: null, model: null, features: { magicFill: false }, reason };
+}
+
+function isCredentialRejected(status: number): boolean {
+  return status === 401 || status === 403;
 }
 
 // GET /forge/ai-assist/capabilities — whether magic-fill is available
 forge.get("/ai-assist/capabilities", async (c) => {
-  const result = await forgeAiRequest<{
+  const userId = c.get("userId")!;
+  const result = await forgeRequest<{
     enabled: boolean;
     provider: string | null;
     model: string | null;
     features: { magicFill: boolean; intakeEnrichment: boolean; postScaffoldReview: boolean };
-  }>("/api/ai-assist");
+  }>(userId, AI_ASSIST_PATH);
   if (!result.ok) {
-    // Degrade gracefully: if forge is unreachable, magic-fill is just
-    // unavailable — don't surface a 502 to the UI on every page load.
+    // Degrade gracefully (still 200, the page probes this on every visit) and
+    // say why, so the UI can tell a missing or rejected key from an outage.
+    // forgeRequest answers 400 for a missing credential without calling forge.
+    const missing = result.status === 400 && result.error === FORGE_NOT_CONFIGURED;
+    if (missing) return c.json(disabledCapabilities("no_credential"));
+    if (isCredentialRejected(result.status)) {
+      console.warn(`[forge] ai-assist capabilities rejected the forge credential: status ${result.status}`);
+      return c.json(disabledCapabilities("credential_rejected"));
+    }
     // Log the underlying error so ops can still see forge-down in server
     // logs without every client seeing a failure banner.
-    console.warn(`[forge] ai-assist capabilities unreachable: ${result.error}`);
-    return c.json({ enabled: false, provider: null, model: null, features: { magicFill: false } });
+    console.warn(`[forge] ai-assist capabilities unavailable: status ${result.status}: ${result.error}`);
+    return c.json(disabledCapabilities("unavailable"));
   }
   return c.json(result.data);
 });
@@ -257,8 +255,9 @@ const magicFillSchema = z.object({
 // the operator's LLM key on every call (userKey from rate-limit-keys.ts).
 // The limiter runs before validation on purpose, so an invalid body also counts against the quota.
 forge.post("/ai-assist/magic-fill", rateLimit({ max: 10, windowMs: 60_000, keyGenerator: userKey }), zValidate("json", magicFillSchema), async (c) => {
+  const userId = c.get("userId")!;
   const body = c.req.valid("json");
-  const result = await forgeAiRequest<{
+  const result = await forgeRequest<{
     ok: true;
     data: {
       projectName: string;
@@ -269,11 +268,18 @@ forge.post("/ai-assist/magic-fill", rateLimit({ max: 10, windowMs: 60_000, keyGe
     };
     provider: string;
     model: string;
-  }>("/api/ai-assist", {
+  }>(userId, AI_ASSIST_PATH, {
     method: "POST",
     body: JSON.stringify({ prompt: body.prompt }),
   });
-  if (!result.ok) return c.json({ error: result.error }, result.status as any);
+  if (!result.ok) {
+    // A rejected key is the user's to fix, not a failure of pilot's own
+    // session: answer 502 so the status never reads as "you are signed out".
+    if (isCredentialRejected(result.status)) {
+      return c.json({ error: FORGE_KEY_REJECTED_MESSAGE }, 502);
+    }
+    return c.json({ error: result.error }, result.status as any);
+  }
   return c.json(result.data);
 });
 

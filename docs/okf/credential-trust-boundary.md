@@ -108,7 +108,7 @@ and its callers call it before their own `try` blocks:
 - `agentTasksRequest`, used by the `/api/tasks` proxy and the forge task
   migration (`backend/src/services/agent-tasks-client.ts:16-21#"getCredential(userId, "`),
 - `forgeRequest` in the forge proxy
-  (`backend/src/routes/forge.ts:26-27#"getCredential(userId, "`),
+  (`backend/src/routes/forge.ts:28-29#"getCredential(userId, "`),
 - `deployRequest` in the deploy proxy
   (`backend/src/routes/deploy.ts:88-89#"getCredential(userId, "`),
 - the `probe-vps` and `install-relay` handlers of the deploy proxy, which call
