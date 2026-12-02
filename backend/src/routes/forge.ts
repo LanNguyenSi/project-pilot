@@ -5,7 +5,7 @@ import { requireAuth } from "../middleware/auth.js";
 import { rateLimit } from "../middleware/rate-limit.js";
 import { userKey } from "../middleware/rate-limit-keys.js";
 import { urlString, zValidate } from "../lib/validate.js";
-import { getCredential } from "../services/credentials.js";
+import { CredentialUnreadableError, getCredential } from "../services/credentials.js";
 import {
   extractPreviewTasks,
   linkForgeSnapshotToRepo,
@@ -42,10 +42,15 @@ async function forgeRequest<T>(userId: string, path: string, options?: RequestIn
       signal: AbortSignal.timeout(60_000),
     });
 
-    const body = await res.json() as T & { ok?: boolean; error?: string };
+    // Parse tolerantly: a non-JSON error body (an HTML 404 from a forge that
+    // lacks the route) must keep its real status instead of reading as an outage.
+    const body = (await res.json().catch(() => undefined)) as (T & { ok?: boolean; error?: string }) | undefined;
 
-    if (!res.ok || body.ok === false) {
-      return { ok: false, error: (body as any).error || `Forge API error: ${res.status}`, status: res.status };
+    if (!res.ok || body?.ok === false) {
+      return { ok: false, error: (body as any)?.error || `Forge API error: ${res.status}`, status: res.status };
+    }
+    if (body === undefined) {
+      return { ok: false, error: "Project Forge returned an unreadable response", status: 502 };
     }
 
     return { ok: true, data: body };
@@ -209,7 +214,7 @@ const AI_ASSIST_PATH = "/api/v1/ai-assist";
 const FORGE_KEY_REJECTED_MESSAGE =
   "Project Forge rejected your API key. Check the Project Forge key in Settings.";
 
-type CapabilitiesReason = "no_credential" | "credential_rejected" | "unavailable";
+type CapabilitiesReason = "no_credential" | "credential_rejected" | "credential_unreadable" | "unavailable";
 
 function disabledCapabilities(reason: CapabilitiesReason) {
   return { enabled: false, provider: null, model: null, features: { magicFill: false }, reason };
@@ -222,12 +227,24 @@ function isCredentialRejected(status: number): boolean {
 // GET /forge/ai-assist/capabilities — whether magic-fill is available
 forge.get("/ai-assist/capabilities", async (c) => {
   const userId = c.get("userId")!;
-  const result = await forgeRequest<{
-    enabled: boolean;
-    provider: string | null;
-    model: string | null;
-    features: { magicFill: boolean; intakeEnrichment: boolean; postScaffoldReview: boolean };
-  }>(userId, AI_ASSIST_PATH);
+  let result;
+  try {
+    result = await forgeRequest<{
+      enabled: boolean;
+      provider: string | null;
+      model: string | null;
+      features: { magicFill: boolean; intakeEnrichment: boolean; postScaffoldReview: boolean };
+    }>(userId, AI_ASSIST_PATH);
+  } catch (err) {
+    // A stored key that cannot be decrypted is the user's to fix in Settings:
+    // answer a degraded 200 like the other reasons, not the app-wide 409, so
+    // the page can say so instead of hiding the panel silently.
+    if (err instanceof CredentialUnreadableError) {
+      console.warn("[forge] ai-assist capabilities: stored forge credential is unreadable");
+      return c.json(disabledCapabilities("credential_unreadable"));
+    }
+    throw err;
+  }
   if (!result.ok) {
     // Degrade gracefully (still 200, the page probes this on every visit) and
     // say why, so the UI can tell a missing or rejected key from an outage.

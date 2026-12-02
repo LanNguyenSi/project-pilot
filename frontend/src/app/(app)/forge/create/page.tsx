@@ -66,6 +66,21 @@ function isUsablePreview(value: unknown): value is Preview {
   );
 }
 
+const HINTS = {
+  no_credential: {
+    text: "Add your Project Forge API key to use AI Magic Fill.",
+    link: "Add it in Settings",
+  },
+  credential_rejected: {
+    text: "Project Forge rejected your API key, so AI Magic Fill is off.",
+    link: "Check the key in Settings",
+  },
+  credential_unreadable: {
+    text: "Your stored Project Forge key can no longer be read.",
+    link: "Re-enter it in Settings",
+  },
+} as const;
+
 export default function CreateProjectPage() {
   const { toast } = useToast();
   const [phase, setPhase] = useState<Phase>("form");
@@ -81,9 +96,9 @@ export default function CreateProjectPage() {
   const [repoUrl, setRepoUrl] = useState("");
 
   const [magicEnabled, setMagicEnabled] = useState(false);
-  // Why Magic Fill is off when the user can fix it: no forge key stored, or
-  // forge rejected it. Any other reason keeps the panel hidden without a hint.
-  const [magicKeyIssue, setMagicKeyIssue] = useState<"no_credential" | "credential_rejected" | null>(null);
+  // Why Magic Fill is off when the user can fix it: no forge key stored, it
+  // cannot be read, or forge rejected it. Any other reason keeps the panel hidden without a hint.
+  const [magicKeyIssue, setMagicKeyIssue] = useState<"no_credential" | "credential_rejected" | "credential_unreadable" | null>(null);
   const [magicPrompt, setMagicPrompt] = useState("");
   const [magicLoading, setMagicLoading] = useState(false);
 
@@ -93,7 +108,10 @@ export default function CreateProjectPage() {
         const enabled = !!data.enabled && !!data.features?.magicFill;
         setMagicEnabled(enabled);
         setMagicKeyIssue(
-          !enabled && (data.reason === "no_credential" || data.reason === "credential_rejected")
+          !enabled &&
+            (data.reason === "no_credential" ||
+              data.reason === "credential_rejected" ||
+              data.reason === "credential_unreadable")
             ? data.reason
             : null,
         );
@@ -316,11 +334,9 @@ export default function CreateProjectPage() {
         <Card className="p-4 max-w-2xl mb-4 border-accent-amber/50">
           <h2 className="text-sm font-semibold text-accent-amber mb-1">AI Magic Fill is not available</h2>
           <p className="text-sm text-accent-amber">
-            {magicKeyIssue === "no_credential"
-              ? "Add your Project Forge API key to use AI Magic Fill. "
-              : "Project Forge rejected your API key, so AI Magic Fill is off. "}
+            {HINTS[magicKeyIssue].text}{" "}
             <Link href="/settings" className="underline hover:text-accent-amber/80 transition-colors">
-              {magicKeyIssue === "no_credential" ? "Add it in Settings" : "Check the key in Settings"}
+              {HINTS[magicKeyIssue].link}
             </Link>
           </p>
         </Card>

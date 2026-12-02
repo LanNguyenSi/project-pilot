@@ -27,6 +27,7 @@ vi.mock("../src/config/index.js", () => ({
 
 vi.mock("../src/services/credentials.js", () => ({
   getCredential: vi.fn(),
+  CredentialUnreadableError: class CredentialUnreadableError extends Error {},
 }));
 
 vi.mock("../src/services/forge-task-snapshot.js", () => ({
@@ -46,7 +47,7 @@ vi.mock("../src/middleware/auth.js", () => ({
   }),
 }));
 
-import { getCredential } from "../src/services/credentials.js";
+import { CredentialUnreadableError, getCredential } from "../src/services/credentials.js";
 import {
   extractPreviewTasks,
   saveForgeTaskSnapshot,
@@ -603,13 +604,57 @@ describe("forge routes", () => {
       expect(consoleWarnSpy).toHaveBeenCalledWith(expect.stringContaining(String(status)));
     });
 
-    it("answers unavailable (200) when forge answers 404 (not yet deployed), and warns with the status", async () => {
-      vi.stubGlobal("fetch", vi.fn().mockResolvedValue(jsonResponse(404, {})));
+    it("answers unavailable (200) when forge answers an HTML 404 (not yet deployed), and warns with the 404", async () => {
+      vi.stubGlobal(
+        "fetch",
+        vi.fn().mockResolvedValue(
+          new Response("<!DOCTYPE html><html><body>404 Not Found</body></html>", {
+            status: 404,
+            headers: { "Content-Type": "text/html" },
+          }),
+        ),
+      );
 
       const res = await call("/ai-assist/capabilities");
       expect(res.status).toBe(200);
       expect(await res.json()).toEqual({ ...disabled, reason: "unavailable" });
       expect(consoleWarnSpy).toHaveBeenCalledWith(expect.stringContaining("404"));
+    });
+
+    it("answers credential_unreadable (200) without calling forge when the stored key cannot be decrypted", async () => {
+      mockGetCredential.mockRejectedValue(new CredentialUnreadableError("project-forge" as never));
+      const fetchMock = vi.fn();
+      vi.stubGlobal("fetch", fetchMock);
+
+      const res = await call("/ai-assist/capabilities");
+      expect(res.status).toBe(200);
+      expect(await res.json()).toEqual({ ...disabled, reason: "credential_unreadable" });
+      expect(fetchMock).not.toHaveBeenCalled();
+    });
+
+    it("rethrows any other credential-store error instead of answering a reason", async () => {
+      mockGetCredential.mockRejectedValue(new Error("db down"));
+      vi.stubGlobal("fetch", vi.fn());
+
+      const res = await call("/ai-assist/capabilities");
+      expect(res.status).toBe(500);
+    });
+
+    it("passes a forge-reported disabled answer through unchanged, without a reason", async () => {
+      const forgeBody = { enabled: false, provider: null, model: null, features: { magicFill: false } };
+      vi.stubGlobal("fetch", vi.fn().mockResolvedValue(jsonResponse(200, forgeBody)));
+
+      const res = await call("/ai-assist/capabilities");
+      expect(res.status).toBe(200);
+      expect(await res.json()).toEqual(forgeBody);
+    });
+
+    it("treats a 200 with an unparseable body as unavailable, not as enabled", async () => {
+      vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response("<html>ok</html>", { status: 200 })));
+
+      const res = await call("/ai-assist/capabilities");
+      expect(res.status).toBe(200);
+      expect(await res.json()).toEqual({ ...disabled, reason: "unavailable" });
     });
 
     it("answers unavailable (200) when forge is unreachable", async () => {
@@ -631,7 +676,7 @@ describe("forge routes", () => {
   });
 
   // ==========================================================================
-  // POST /ai-assist/magic-fill — forge branch matrix
+  // POST /ai-assist/magic-fill: forge branch matrix
   // ==========================================================================
 
   describe("POST /ai-assist/magic-fill", () => {
@@ -675,6 +720,26 @@ describe("forge routes", () => {
       const res = await postJson("/ai-assist/magic-fill", validBody);
       expect(res.status).toBe(400);
       expect(await res.json()).toEqual({ error: "Project Forge not configured. Add your API key in Settings." });
+      expect(fetchMock).not.toHaveBeenCalled();
+    });
+
+    it("does not turn a 200 with an unparseable body into a success", async () => {
+      vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response("<html>ok</html>", { status: 200 })));
+
+      const res = await postJson("/ai-assist/magic-fill", validBody);
+      expect(res.status).toBe(502);
+      expect(await res.json()).toEqual({ error: "Project Forge returned an unreadable response" });
+    });
+
+    it("keeps an unreadable stored key as an unhandled credential error (the app-wide 409 handler answers it)", async () => {
+      mockGetCredential.mockRejectedValue(new CredentialUnreadableError("project-forge" as never));
+      const fetchMock = vi.fn();
+      vi.stubGlobal("fetch", fetchMock);
+
+      const res = await postJson("/ai-assist/magic-fill", validBody);
+      // The router alone has no onError, so Hono answers 500 here; in the app
+      // app.onError maps this error to 409 credential_unreadable.
+      expect(res.status).toBe(500);
       expect(fetchMock).not.toHaveBeenCalled();
     });
 

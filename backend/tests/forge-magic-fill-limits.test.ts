@@ -19,6 +19,7 @@ vi.mock("../src/config/index.js", () => ({
 
 vi.mock("../src/services/credentials.js", () => ({
   getCredential: vi.fn(),
+  CredentialUnreadableError: class CredentialUnreadableError extends Error {},
 }));
 
 vi.mock("../src/services/forge-task-snapshot.js", () => ({

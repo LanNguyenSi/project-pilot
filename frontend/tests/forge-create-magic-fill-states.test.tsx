@@ -62,6 +62,15 @@ describe("forge create Magic Fill states", () => {
     expect(screen.queryByRole("button", { name: "Fill Form" })).not.toBeInTheDocument();
   });
 
+  it("credential_unreadable: shows the re-enter hint linking to Settings, and no panel", async () => {
+    renderWithCapabilities({ ...disabled, reason: "credential_unreadable" });
+    expect(await screen.findByRole("heading", { level: 2, name: "AI Magic Fill is not available" })).toBeInTheDocument();
+    expect(screen.getByText(/stored Project Forge key can no longer be read/)).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Re-enter it in Settings" })).toHaveAttribute("href", "/settings");
+    expect(screen.queryByRole("heading", { name: "AI Magic Fill" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Fill Form" })).not.toBeInTheDocument();
+  });
+
   it("unavailable: shows neither the panel nor a hint", async () => {
     renderWithCapabilities({ ...disabled, reason: "unavailable" });
     await capabilitiesSettled();
