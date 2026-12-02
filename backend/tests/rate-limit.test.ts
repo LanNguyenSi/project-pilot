@@ -435,6 +435,15 @@ describe("rateLimit store bound", () => {
 });
 
 describe("identityBucketKey", () => {
+  it("has the exact format: a 64-character hex hash, then the client IP and scope when per-IP", () => {
+    expect(identityBucketKey("email:a@b.c", "203.0.113.1", "/login", true)).toMatch(
+      /^id:[0-9a-f]{64}\|ip:203\.0\.113\.1:\/login$/,
+    );
+    expect(identityBucketKey("email:a@b.c", "203.0.113.1", "/x", false)).toMatch(
+      /^id:[0-9a-f]{64}:\/x$/,
+    );
+  });
+
   it("has a fixed length whatever the size of the identity", () => {
     const huge = `email:${"a".repeat(100 * 1024)}`;
     const small = identityBucketKey("email:a@b.c", "203.0.113.1", "/login", true);
