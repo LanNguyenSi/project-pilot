@@ -1,6 +1,12 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi, afterEach, beforeEach } from "vitest";
 import { Hono } from "hono";
-import { rateLimit } from "../src/middleware/rate-limit.js";
+import {
+  rateLimit,
+  MAX_RATE_LIMIT_ENTRIES,
+  resetRateLimitStoreForTests,
+  setRateLimitMaxEntriesForTests,
+  rateLimitStoreSizeForTests,
+} from "../src/middleware/rate-limit.js";
 import { userKey } from "../src/middleware/rate-limit-keys.js";
 
 function makeApp(opts: Parameters<typeof rateLimit>[0]) {
@@ -144,5 +150,245 @@ describe("userKey", () => {
     const c = { get: (k: string) => (k === "userId" ? "u-42" : undefined) } as unknown as
       Parameters<typeof userKey>[0];
     expect(userKey(c)).toBe("user:u-42");
+  });
+});
+
+// Same extraction the auth routes use for their email identity.
+function emailIdentity(c: Parameters<NonNullable<Parameters<typeof rateLimit>[0]["keyGenerator"]>>[0]) {
+  return (async () => {
+    try {
+      const body = (await c.req.json()) as { email?: unknown };
+      return typeof body.email === "string" ? `email:${body.email.toLowerCase().trim()}` : undefined;
+    } catch {
+      return undefined;
+    }
+  })();
+}
+
+describe("rateLimit identityPerClientIp", () => {
+  beforeEach(() => resetRateLimitStoreForTests());
+  afterEach(() => resetRateLimitStoreForTests());
+
+  const victim = { email: "victim@example.com" };
+  const fromIp = (ip: string) => ({ "x-forwarded-for": ip });
+
+  it("the same email from another IP is not limited by the first IP's use", async () => {
+    const app = makeApp({ max: 2, windowMs: 60_000, keyGenerator: emailIdentity, identityPerClientIp: true });
+
+    expect((await post(app, fromIp("198.51.100.1"), victim)).status).toBe(200);
+    expect((await post(app, fromIp("198.51.100.1"), victim)).status).toBe(200);
+    expect((await post(app, fromIp("198.51.100.1"), victim)).status).toBe(429);
+    // The attacker's address is used up; the owner's address is untouched.
+    expect((await post(app, fromIp("198.51.100.2"), victim)).status).toBe(200);
+    expect((await post(app, fromIp("198.51.100.2"), victim)).status).toBe(200);
+  });
+
+  it("the same email from the same IP: the third request is 429 with Retry-After", async () => {
+    const app = makeApp({ max: 2, windowMs: 60_000, keyGenerator: emailIdentity, identityPerClientIp: true });
+
+    await post(app, fromIp("198.51.100.3"), victim);
+    await post(app, fromIp("198.51.100.3"), victim);
+    const third = await post(app, fromIp("198.51.100.3"), victim);
+
+    expect(third.status).toBe(429);
+    expect(Number(third.headers.get("Retry-After"))).toBeGreaterThan(0);
+  });
+
+  it("another email from an exhausted IP is 429 from the IP bucket, the identity bucket is not consulted", async () => {
+    const keyGenerator = vi.fn(emailIdentity);
+    const app = makeApp({ max: 2, windowMs: 60_000, keyGenerator, identityPerClientIp: true });
+
+    await post(app, fromIp("198.51.100.4"), victim);
+    await post(app, fromIp("198.51.100.4"), victim);
+    expect(keyGenerator).toHaveBeenCalledTimes(2);
+
+    const other = await post(app, fromIp("198.51.100.4"), { email: "other@example.com" });
+    expect(other.status).toBe(429);
+    expect(keyGenerator).toHaveBeenCalledTimes(2);
+  });
+
+  it("another email from a fresh IP has its own quota", async () => {
+    const app = makeApp({ max: 2, windowMs: 60_000, keyGenerator: emailIdentity, identityPerClientIp: true });
+
+    await post(app, fromIp("198.51.100.5"), victim);
+    await post(app, fromIp("198.51.100.5"), victim);
+    expect((await post(app, fromIp("198.51.100.6"), { email: "other@example.com" })).status).toBe(200);
+  });
+
+  it("with no identity (no body), only the IP bucket applies", async () => {
+    const app = makeApp({ max: 2, windowMs: 60_000, keyGenerator: emailIdentity, identityPerClientIp: true });
+    const noBody = (ip: string) =>
+      app.request("/login", { method: "POST", headers: fromIp(ip) });
+
+    expect((await noBody("198.51.100.7")).status).toBe(200);
+    expect((await noBody("198.51.100.7")).status).toBe(200);
+    expect((await noBody("198.51.100.7")).status).toBe(429);
+    expect((await noBody("198.51.100.8")).status).toBe(200);
+    // No identity bucket was created for the keyless requests: 2 IP buckets only.
+    expect(rateLimitStoreSizeForTests()).toBe(2);
+  });
+
+  it("with a malformed JSON body, only the IP bucket applies", async () => {
+    const app = makeApp({ max: 2, windowMs: 60_000, keyGenerator: emailIdentity, identityPerClientIp: true });
+    const bad = (ip: string) =>
+      app.request("/login", {
+        method: "POST",
+        headers: { "content-type": "application/json", ...fromIp(ip) },
+        body: "{not json",
+      });
+
+    expect((await bad("198.51.100.9")).status).toBe(200);
+    expect((await bad("198.51.100.9")).status).toBe(200);
+    expect((await bad("198.51.100.9")).status).toBe(429);
+    expect(rateLimitStoreSizeForTests()).toBe(1);
+  });
+
+  it("without the option the identity bucket stays global across IPs", async () => {
+    const app = makeApp({ max: 2, windowMs: 60_000, keyGenerator: emailIdentity });
+
+    expect((await post(app, fromIp("198.51.100.11"), victim)).status).toBe(200);
+    expect((await post(app, fromIp("198.51.100.12"), victim)).status).toBe(200);
+    expect((await post(app, fromIp("198.51.100.13"), victim)).status).toBe(429);
+  });
+
+  it("explicit identityPerClientIp: false behaves like the option being absent", async () => {
+    const app = makeApp({ max: 2, windowMs: 60_000, keyGenerator: emailIdentity, identityPerClientIp: false });
+
+    expect((await post(app, fromIp("198.51.100.14"), victim)).status).toBe(200);
+    expect((await post(app, fromIp("198.51.100.15"), victim)).status).toBe(200);
+    expect((await post(app, fromIp("198.51.100.16"), victim)).status).toBe(429);
+  });
+
+  it("a userKey-style identity without the option stays global across IPs and paths of its bucket", async () => {
+    const app = makeMultiPathApp(
+      { max: 2, windowMs: 60_000, keyGenerator: () => "user:u-1", bucket: "per-user-bucket" },
+      ["/a", "/b"],
+    );
+
+    expect((await post(app, fromIp("198.51.100.21"), {}, "/a")).status).toBe(200);
+    expect((await post(app, fromIp("198.51.100.22"), {}, "/b")).status).toBe(200);
+    expect((await post(app, fromIp("198.51.100.23"), {}, "/a")).status).toBe(429);
+  });
+});
+
+describe("rateLimit bucket name", () => {
+  it("rejects an empty or blank bucket name when the limiter is built", () => {
+    expect(() => rateLimit({ max: 1, windowMs: 1000, bucket: "" })).toThrow(/bucket/);
+    expect(() => rateLimit({ max: 1, windowMs: 1000, bucket: "   " })).toThrow(/bucket/);
+  });
+
+  it("accepts a named bucket and an absent bucket", () => {
+    expect(() => rateLimit({ max: 1, windowMs: 1000, bucket: "named" })).not.toThrow();
+    expect(() => rateLimit({ max: 1, windowMs: 1000 })).not.toThrow();
+  });
+});
+
+describe("rateLimit store bound", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2030-01-01T00:00:00Z"));
+    resetRateLimitStoreForTests();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    resetRateLimitStoreForTests();
+  });
+
+  const ipHeader = (n: number) => ({ "x-forwarded-for": `203.0.113.${n}` });
+
+  it("inserting bound+1 distinct keys leaves the size at the bound and drops the oldest", async () => {
+    setRateLimitMaxEntriesForTests(3);
+    const app = makeApp({ max: 1, windowMs: 60_000 });
+
+    for (const n of [1, 2, 3, 4]) expect((await post(app, ipHeader(n))).status).toBe(200);
+    expect(rateLimitStoreSizeForTests()).toBe(3);
+
+    // Newest key is still remembered (second hit with max 1 is limited).
+    expect((await post(app, ipHeader(4))).status).toBe(429);
+    // The oldest key was evicted: it starts a fresh window instead of being limited.
+    expect((await post(app, ipHeader(1))).status).toBe(200);
+    expect(rateLimitStoreSizeForTests()).toBe(3);
+  });
+
+  it("drops expired entries before it evicts a live one", async () => {
+    setRateLimitMaxEntriesForTests(3);
+    const app = new Hono();
+    app.post("/long", rateLimit({ max: 1, windowMs: 60_000 }), (c) => c.json({ ok: true }));
+    app.post("/short", rateLimit({ max: 1, windowMs: 10_000 }), (c) => c.json({ ok: true }));
+
+    // Insertion order: long A (oldest, live), short B (expires first), long C.
+    expect((await post(app, ipHeader(1), {}, "/long")).status).toBe(200);
+    expect((await post(app, ipHeader(2), {}, "/short")).status).toBe(200);
+    expect((await post(app, ipHeader(3), {}, "/long")).status).toBe(200);
+    expect(rateLimitStoreSizeForTests()).toBe(3);
+
+    vi.advanceTimersByTime(11_000);
+    // Store is full; the new key must displace the expired entry B, not the oldest live A.
+    expect((await post(app, ipHeader(4), {}, "/long")).status).toBe(200);
+    expect(rateLimitStoreSizeForTests()).toBe(3);
+
+    expect((await post(app, ipHeader(1), {}, "/long")).status).toBe(429); // A survived
+    expect((await post(app, ipHeader(3), {}, "/long")).status).toBe(429); // C survived
+  });
+
+  it("a renewed key moves to the end of the eviction order", async () => {
+    setRateLimitMaxEntriesForTests(3);
+    const app = new Hono();
+    app.post("/long", rateLimit({ max: 1, windowMs: 60_000 }), (c) => c.json({ ok: true }));
+    app.post("/short", rateLimit({ max: 1, windowMs: 10_000 }), (c) => c.json({ ok: true }));
+
+    // Insertion order: short A, long B, long C.
+    expect((await post(app, ipHeader(1), {}, "/short")).status).toBe(200);
+    expect((await post(app, ipHeader(2), {}, "/long")).status).toBe(200);
+    expect((await post(app, ipHeader(3), {}, "/long")).status).toBe(200);
+
+    vi.advanceTimersByTime(11_000); // A expired, B and C live
+    // Renewing A starts a new window: A is now the newest entry (order B, C, A).
+    expect((await post(app, ipHeader(1), {}, "/short")).status).toBe(200);
+    expect(rateLimitStoreSizeForTests()).toBe(3);
+
+    // Full store, nothing expired: the oldest by window start (B) goes, not A.
+    expect((await post(app, ipHeader(4), {}, "/long")).status).toBe(200);
+    expect(rateLimitStoreSizeForTests()).toBe(3);
+
+    expect((await post(app, ipHeader(1), {}, "/short")).status).toBe(429); // renewed A survived
+    expect((await post(app, ipHeader(2), {}, "/long")).status).toBe(200); // B was evicted
+  });
+
+  it("never exceeds the bound across three times the bound of inserts", async () => {
+    const bound = 5;
+    setRateLimitMaxEntriesForTests(bound);
+    const app = makeApp({ max: 1, windowMs: 60_000 });
+
+    for (let n = 1; n <= bound * 3; n++) {
+      expect((await post(app, ipHeader(n))).status).toBe(200);
+      expect(rateLimitStoreSizeForTests()).toBeLessThanOrEqual(bound);
+    }
+    expect(rateLimitStoreSizeForTests()).toBe(bound);
+  });
+
+  it("the production bound applies when no test bound is set", async () => {
+    expect(MAX_RATE_LIMIT_ENTRIES).toBe(10_000);
+    const app = makeApp({ max: 1, windowMs: 60_000 });
+
+    for (let n = 0; n <= MAX_RATE_LIMIT_ENTRIES; n++) {
+      await app.request("/login", {
+        method: "POST",
+        headers: { "x-forwarded-for": `10.${(n >> 16) & 255}.${(n >> 8) & 255}.${n & 255}` },
+      });
+    }
+    expect(rateLimitStoreSizeForTests()).toBe(MAX_RATE_LIMIT_ENTRIES);
+  });
+
+  it("resetRateLimitStoreForTests restores the production bound and empties the store", async () => {
+    setRateLimitMaxEntriesForTests(1);
+    const app = makeApp({ max: 1, windowMs: 60_000 });
+    await post(app, ipHeader(1));
+    resetRateLimitStoreForTests();
+    expect(rateLimitStoreSizeForTests()).toBe(0);
+
+    await post(app, ipHeader(1));
+    await post(app, ipHeader(2));
+    expect(rateLimitStoreSizeForTests()).toBe(2);
   });
 });

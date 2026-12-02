@@ -24,7 +24,7 @@ vi.mock("../src/middleware/rate-limit.js", async (importOriginal) => {
   return {
     ...actual,
     rateLimit: (opts: Parameters<typeof actual.rateLimit>[0]) =>
-      opts.bucket ? actual.rateLimit(opts) : (_c: any, next: any) => next(),
+      opts.bucket !== undefined ? actual.rateLimit(opts) : (_c: any, next: any) => next(),
   };
 });
 
