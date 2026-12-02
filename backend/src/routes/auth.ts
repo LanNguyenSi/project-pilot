@@ -105,7 +105,7 @@ auth.post("/register", rateLimit({ max: 5, windowMs: 60_000 }), requireRegistrat
 });
 
 // POST /auth/login — 10 attempts per minute
-auth.post("/login", rateLimit({ max: 10, windowMs: 60_000, keyGenerator: emailKey }), zValidate("json", loginSchema), async (c) => {
+auth.post("/login", rateLimit({ max: 10, windowMs: 60_000, keyGenerator: emailKey, identityPerClientIp: true }), zValidate("json", loginSchema), async (c) => {
   const { email, password } = c.req.valid("json");
 
   try {
@@ -176,7 +176,7 @@ async function issuePasswordReset(email: string): Promise<void> {
   // mail delivery lands.
 }
 
-auth.post("/forgot-password", rateLimit({ max: 3, windowMs: 60_000, keyGenerator: emailKey }), zValidate("json", forgotSchema), async (c) => {
+auth.post("/forgot-password", rateLimit({ max: 3, windowMs: 60_000, keyGenerator: emailKey, identityPerClientIp: true }), zValidate("json", forgotSchema), async (c) => {
   const { email } = c.req.valid("json");
 
   // The email is handed to issuePasswordReset after the response; the .catch
