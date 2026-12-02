@@ -178,39 +178,43 @@ All per-user limits share one `userKey` generator defined once in
 `backend/src/middleware/rate-limit-keys.ts`.
 
 The limiter counts one bucket per client address and path
-(`backend/src/middleware/rate-limit.ts:155#"ip:${ip}:${scope}"`) and,
+(`backend/src/middleware/rate-limit.ts:171#"ip:${ip}:${scope}"`) and,
 when a key generator is set, a second bucket per identity and path
-(`backend/src/middleware/rate-limit.ts:164-166#"id:${extra}:${scope}"`). Login
+(`backend/src/middleware/rate-limit.ts:180#"identityBucketKey(extra, ip, scope"`). Login
 and forgot-password also set `identityPerClientIp`, which adds the client
 address to the identity key
-(`backend/src/middleware/rate-limit.ts:165#"id:${extra}|ip:${ip}:${scope}"`),
+(`backend/src/middleware/rate-limit.ts:55#"id:${id}|ip:${ip}:${scope}"`),
 so an attacker who knows an email can only use up the bucket of their own
 address and cannot lock the owner out from another one; the price is that a
 guess spread over many addresses is capped only per address. A route
 can pin both keys to one fixed bucket name with the `bucket` option
-(`backend/src/middleware/rate-limit.ts:141#"bucket?: string;"`), which
+(`backend/src/middleware/rate-limit.ts:157#"bucket?: string;"`), which
 replaces the path so all its variants share one quota; every route that
 does not set it keeps the path in both keys. The
 email key is read from the cached request body and normalized to lower case
 (`backend/src/routes/auth.ts:21-24#"body.email.toLowerCase().trim()"`). A
 breach answers 429 with `Retry-After`
-(`backend/src/middleware/rate-limit.ts:173-178#"429,"`).
+(`backend/src/middleware/rate-limit.ts:188-192#"429,"`).
 
 The client address is the last `X-Forwarded-For` entry
-(`backend/src/middleware/rate-limit.ts:64-72#"if (last) return last;"`), with
+(`backend/src/middleware/rate-limit.ts:81-88#"if (last) return last;"`), with
 the socket address as the fallback when the header is absent
-(`backend/src/middleware/rate-limit.ts:74-75#"getConnInfo(c).remote.address"`).
+(`backend/src/middleware/rate-limit.ts:91#"getConnInfo(c).remote.address"`).
 That is the address a single trusted reverse proxy appends
-(`backend/src/middleware/rate-limit.ts:58-59#"appends the real client IP as the LAST entry of X-Forwarded-For"`).
+(`backend/src/middleware/rate-limit.ts:75-75#"appends the real client IP as the LAST entry of X-Forwarded-For"`).
 Behind two proxies the last entry is the outer proxy's address, so all
 clients share one bucket. The counters live in process memory, so each
 backend instance keeps its own
-(`backend/src/middleware/rate-limit.ts:9-12#"const store = new Map"`). The
+(`backend/src/middleware/rate-limit.ts:13#"const store = new Map"`). The
 store holds at most 10,000 buckets
-(`backend/src/middleware/rate-limit.ts:28#"MAX_RATE_LIMIT_ENTRIES = 10_000"`):
+(`backend/src/middleware/rate-limit.ts:30#"MAX_RATE_LIMIT_ENTRIES = 10_000"`):
 a new key over the bound first drops the expired buckets and then evicts the
 oldest by window start, so a flood of new keys shortens the memory of older
-buckets and nobody is refused because the store is full.
+buckets and nobody is refused because the store is full. One address can
+create up to max+1 keys per limited route per window by varying the email, so
+a few hundred addresses can fill it; the identity part of a key is a
+fixed-length SHA-256 hash, so the memory is bounded by the entry count times
+a fixed key size.
 
 ## Header split between frontend and backend
 

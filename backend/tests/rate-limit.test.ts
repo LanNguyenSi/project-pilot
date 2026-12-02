@@ -6,6 +6,7 @@ import {
   resetRateLimitStoreForTests,
   setRateLimitMaxEntriesForTests,
   rateLimitStoreSizeForTests,
+  identityBucketKey,
 } from "../src/middleware/rate-limit.js";
 import { userKey } from "../src/middleware/rate-limit-keys.js";
 
@@ -355,6 +356,46 @@ describe("rateLimit store bound", () => {
     expect((await post(app, ipHeader(2), {}, "/long")).status).toBe(200); // B was evicted
   });
 
+  it("a key renewed while the store is below the bound moves to the end of the eviction order", async () => {
+    setRateLimitMaxEntriesForTests(3);
+    const app = new Hono();
+    app.post("/long", rateLimit({ max: 1, windowMs: 60_000 }), (c) => c.json({ ok: true }));
+    app.post("/short", rateLimit({ max: 1, windowMs: 10_000 }), (c) => c.json({ ok: true }));
+
+    // Insertion order: short A, long B (two entries, bound 3).
+    expect((await post(app, ipHeader(1), {}, "/short")).status).toBe(200);
+    expect((await post(app, ipHeader(2), {}, "/long")).status).toBe(200);
+    vi.advanceTimersByTime(11_000); // A expired, B live
+    // Renew A while there is still room: A must now sit after B.
+    expect((await post(app, ipHeader(1), {}, "/short")).status).toBe(200);
+    expect((await post(app, ipHeader(3), {}, "/long")).status).toBe(200); // store full
+    expect((await post(app, ipHeader(4), {}, "/long")).status).toBe(200); // evicts the oldest
+    expect(rateLimitStoreSizeForTests()).toBe(3);
+
+    expect((await post(app, ipHeader(1), {}, "/short")).status).toBe(429); // renewed A survived
+    expect((await post(app, ipHeader(2), {}, "/long")).status).toBe(200); // B was evicted
+  });
+
+  it("an entry whose window ends exactly now is live for eviction, as it is for hit()", async () => {
+    setRateLimitMaxEntriesForTests(3);
+    const app = new Hono();
+    app.post("/long", rateLimit({ max: 1, windowMs: 60_000 }), (c) => c.json({ ok: true }));
+    app.post("/short", rateLimit({ max: 1, windowMs: 10_000 }), (c) => c.json({ ok: true }));
+
+    // Insertion order: long B (oldest), short A, long C.
+    expect((await post(app, ipHeader(2), {}, "/long")).status).toBe(200);
+    expect((await post(app, ipHeader(1), {}, "/short")).status).toBe(200);
+    expect((await post(app, ipHeader(3), {}, "/long")).status).toBe(200);
+
+    vi.advanceTimersByTime(10_000); // A's resetAt == now: not yet expired
+    // Full store: A is live, so the oldest (B) is evicted, not A.
+    expect((await post(app, ipHeader(4), {}, "/long")).status).toBe(200);
+    expect(rateLimitStoreSizeForTests()).toBe(3);
+
+    expect((await post(app, ipHeader(1), {}, "/short")).status).toBe(429); // A still counted
+    expect((await post(app, ipHeader(2), {}, "/long")).status).toBe(200); // B was evicted
+  });
+
   it("never exceeds the bound across three times the bound of inserts", async () => {
     const bound = 5;
     setRateLimitMaxEntriesForTests(bound);
@@ -390,5 +431,24 @@ describe("rateLimit store bound", () => {
     await post(app, ipHeader(1));
     await post(app, ipHeader(2));
     expect(rateLimitStoreSizeForTests()).toBe(2);
+  });
+});
+
+describe("identityBucketKey", () => {
+  it("has a fixed length whatever the size of the identity", () => {
+    const huge = `email:${"a".repeat(100 * 1024)}`;
+    const small = identityBucketKey("email:a@b.c", "203.0.113.1", "/login", true);
+    const big = identityBucketKey(huge, "203.0.113.1", "/login", true);
+    expect(big.length).toBe(small.length);
+    expect(big.length).toBeLessThan(200);
+    expect(identityBucketKey(huge, "203.0.113.1", "/login", false).length).toBeLessThan(200);
+  });
+
+  it("differs per identity, per client IP (when per-IP) and per scope", () => {
+    const base = identityBucketKey("email:a@b.c", "203.0.113.1", "/login", true);
+    expect(identityBucketKey("email:x@b.c", "203.0.113.1", "/login", true)).not.toBe(base);
+    expect(identityBucketKey("email:a@b.c", "203.0.113.2", "/login", true)).not.toBe(base);
+    expect(identityBucketKey("email:a@b.c", "203.0.113.1", "/other", true)).not.toBe(base);
+    expect(identityBucketKey("email:a@b.c", "203.0.113.1", "/login", false)).not.toBe(base);
   });
 });

@@ -38,7 +38,7 @@ vi.mock("../src/middleware/auth.js", () => ({
 
 import { auth } from "../src/routes/auth.js";
 import { loginUser } from "../src/services/auth.js";
-import { resetRateLimitStoreForTests } from "../src/middleware/rate-limit.js";
+import { resetRateLimitStoreForTests, rateLimitStoreSizeForTests } from "../src/middleware/rate-limit.js";
 
 const mockLoginUser = vi.mocked(loginUser);
 
@@ -112,6 +112,20 @@ describe("login and forgot-password count the identity bucket per email and clie
 
     const owner = await postFrom(OWNER_IP, "/forgot-password", { email: VICTIM });
     expect(owner.status).toBe(200);
+    // Let the deferred issuance steps settle before the test ends.
+    await new Promise((r) => setImmediate(r));
+    await new Promise((r) => setImmediate(r));
+  });
+
+  it("forgot-password: emails differing only in case and surrounding space share one identity bucket", async () => {
+    for (const email of ["a@example.com", "A@Example.com ", " a@EXAMPLE.com"]) {
+      // Surrounding space fails the route's own email check (400) after the
+      // limiter ran; only the limiter's bucket count matters here.
+      const res = await postFrom(ATTACKER_IP, "/forgot-password", { email });
+      expect(res.status).not.toBe(429);
+    }
+    // One IP bucket plus one identity bucket: normalisation happens before hashing.
+    expect(rateLimitStoreSizeForTests()).toBe(2);
     // Let the deferred issuance steps settle before the test ends.
     await new Promise((r) => setImmediate(r));
     await new Promise((r) => setImmediate(r));

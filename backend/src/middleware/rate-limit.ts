@@ -1,4 +1,5 @@
 import type { Context, MiddlewareHandler } from "hono";
+import { createHash } from "node:crypto";
 import { getConnInfo } from "@hono/node-server/conninfo";
 
 interface RateLimitEntry {
@@ -17,13 +18,14 @@ const store = new Map<string, RateLimitEntry>();
  * entries by window start (Map insertion order) are evicted until there is
  * room.
  *
- * Effect of a flood: a client able to create more than this many NEW keys
- * within one window (only possible with that many distinct real client IPs
- * behind the trusted proxy, since the IP bucket caps what one address can
- * create) shortens the memory of the other buckets: limits then hold for the
+ * Effect of a flood: one address can create up to max+1 keys per limited
+ * route per window by varying the submitted email, so a few hundred addresses
+ * (cheap over IPv6 prefixes) can fill the store. Limits then hold for the
  * most recent keys only. Nobody is refused because the map is full: refusing
  * new keys would let a flood lock every new client out, and ignoring them
- * would switch limiting off for new clients.
+ * would switch limiting off for new clients. The identity part of a key is a
+ * fixed-length hash, so the store's memory is bounded by the entry count
+ * times a fixed key size, whatever size of email was submitted.
  */
 export const MAX_RATE_LIMIT_ENTRIES = 10_000;
 let maxEntries = MAX_RATE_LIMIT_ENTRIES;
@@ -37,6 +39,20 @@ export function setRateLimitMaxEntriesForTests(n: number): void {
 export function resetRateLimitStoreForTests(): void {
   store.clear();
   maxEntries = MAX_RATE_LIMIT_ENTRIES;
+}
+
+/**
+ * Build the identity bucket key. The identity (a submitted email, up to the
+ * body size cap) is hashed so every key has a fixed length.
+ */
+export function identityBucketKey(
+  extra: string,
+  ip: string,
+  scope: string,
+  perClientIp: boolean,
+): string {
+  const id = createHash("sha256").update(extra).digest("hex");
+  return perClientIp ? `id:${id}|ip:${ip}:${scope}` : `id:${id}:${scope}`;
 }
 
 /** Test hook: current number of buckets in the store. */
@@ -161,9 +177,7 @@ export function rateLimit(opts: {
     if (!limited && opts.keyGenerator) {
       const extra = await opts.keyGenerator(c);
       if (extra) {
-        const idKey = opts.identityPerClientIp
-          ? `id:${extra}|ip:${ip}:${scope}`
-          : `id:${extra}:${scope}`;
+        const idKey = identityBucketKey(extra, ip, scope, opts.identityPerClientIp === true);
         const res = hit(idKey, opts.max, opts.windowMs);
         limited = res.limited;
         if (res.resetAt > resetAt) resetAt = res.resetAt;
