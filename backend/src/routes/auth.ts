@@ -11,7 +11,7 @@ import { rateLimit } from "../middleware/rate-limit.js";
 import {
   clearLoginFailures,
   hasKnownDevice,
-  loginLockRetryAfter,
+  beginLoginAttempt,
   recordLoginFailure,
   recordLoginSuccess,
   setKnownDeviceCookie,
@@ -121,32 +121,40 @@ auth.post("/register", rateLimit({ max: 5, windowMs: 60_000 }), requireRegistrat
 auth.post("/login", rateLimit({ max: 10, windowMs: 60_000, keyGenerator: emailKey, identityPerClientIp: true }), zValidate("json", loginSchema), async (c) => {
   const { email, password } = c.req.valid("json");
 
+  // A request without a valid known-device cookie reserves a password-check
+  // slot first: the reservation, not only the counter, is what bounds parallel
+  // guesses (see middleware/login-failure-lock.ts). A known device skips it.
+  let attempt: ReturnType<typeof beginLoginAttempt> | undefined;
   if (!hasKnownDevice(c, email)) {
-    const retryAfter = loginLockRetryAfter(email);
-    if (retryAfter > 0) {
-      c.header("Retry-After", String(retryAfter));
+    attempt = beginLoginAttempt(email);
+    if (!attempt.allowed) {
+      c.header("Retry-After", String(attempt.retryAfter));
       return c.json({ error: "rate_limited", message: "Too many requests. Please try again later." }, 429);
     }
   }
 
-  let user: Awaited<ReturnType<typeof loginUser>>;
   try {
-    user = await loginUser(email, password);
-  } catch {
-    // Unknown email, OAuth-only account and wrong password all land here and
-    // are counted alike, so the counter carries no enumeration signal.
-    recordLoginFailure(email);
-    return c.json({ error: "invalid_credentials", message: "Invalid email or password" }, 401);
-  }
-  recordLoginSuccess(email);
+    let user: Awaited<ReturnType<typeof loginUser>>;
+    try {
+      user = await loginUser(email, password);
+    } catch {
+      // Unknown email, OAuth-only account and wrong password all land here and
+      // are counted alike, so the counter carries no enumeration signal.
+      recordLoginFailure(email);
+      return c.json({ error: "invalid_credentials", message: "Invalid email or password" }, 401);
+    }
+    recordLoginSuccess(email);
 
-  try {
-    const token = await createSession(user.id);
-    setSessionCookie(c, token);
-    setKnownDeviceCookie(c, email);
-    return c.json({ user });
-  } catch {
-    return c.json({ error: "invalid_credentials", message: "Invalid email or password" }, 401);
+    try {
+      const token = await createSession(user.id);
+      setSessionCookie(c, token);
+      setKnownDeviceCookie(c, email);
+      return c.json({ user });
+    } catch {
+      return c.json({ error: "invalid_credentials", message: "Invalid email or password" }, 401);
+    }
+  } finally {
+    if (attempt?.allowed) attempt.release();
   }
 });
 
@@ -257,10 +265,9 @@ auth.post("/reset-password", rateLimit({ max: 5, windowMs: 60_000 }), zValidate(
   ]);
 
   // A reset proves ownership of the account: it ends a failed-login lock on
-  // the account's email. (The email comes from the updated row; a mocked or
-  // empty result just skips the clear.)
-  const resetEmail: unknown = updatedUser?.email;
-  if (typeof resetEmail === "string") clearLoginFailures(resetEmail);
+  // the account's email. An account without an email (GitHub sign-in that hid
+  // its address) has no lock to end.
+  if (updatedUser.email) clearLoginFailures(updatedUser.email);
 
   return c.json({ ok: true });
 });

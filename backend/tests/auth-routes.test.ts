@@ -536,9 +536,11 @@ describe("POST /auth/reset-password", () => {
       expiresAt: new Date(Date.now() + 3_600_000),
     };
     mockPasswordReset.findFirst.mockResolvedValue(resetRow);
-    mockPrismaUser.update.mockResolvedValue({});
+    // The route reads the updated user's email from the transaction result.
+    mockPrismaUser.update.mockResolvedValue({ id: "u1", email: "u1@example.com" });
     mockPasswordReset.update.mockResolvedValue({});
     mockPrismaSession.deleteMany.mockResolvedValue({ count: 3 });
+    mockTransaction.mockImplementationOnce(async (ops: unknown[]) => Promise.all(ops));
 
     const res = await postJson("/reset-password", {
       token: "valid-token",

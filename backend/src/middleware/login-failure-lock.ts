@@ -20,6 +20,24 @@ import { config } from "../config/index.js";
  * checked, for every email alike, so the answer says nothing about whether the
  * account exists.
  *
+ * Concurrency: a check-then-record scheme would let a burst of parallel
+ * guesses all pass the lock check while the first ones are still inside the
+ * (slow) password hash. beginLoginAttempt therefore reserves a slot before the
+ * password is checked: failures + checks in flight >= FAILURE_LIMIT counts as
+ * locked, so at most FAILURE_LIMIT password checks per email are ever admitted
+ * between two lock decisions, however many requests arrive at once. A request
+ * refused only because of the reservations gets 429 with a 1 second
+ * Retry-After. Failures are recorded as before when the check ends and the
+ * slot is released in a finally block.
+ *
+ * A failure that lands while the email is already locked is not counted. For a
+ * reserved attempt that cannot happen through the reservations alone (the
+ * admitted checks can only add up to the limit); it happens when known-device
+ * requests (never reserved, never refused by the lock) start the lock while a
+ * reserved check is still running. The lock is then already in force, and
+ * counting those late failures would let one device lengthen a lock at will,
+ * so they are dropped on purpose.
+ *
  * A stranger who only knows an email must not be able to lock its owner out
  * for good. A browser that signed in successfully for that email holds a
  * signed known-device cookie (HMAC of the email hash and an expiry, keyed with
@@ -49,6 +67,8 @@ export const FAILURE_WINDOW_MS = 15 * 60_000;
 export const LOCK_BASE_MS = 60_000;
 export const LOCK_CAP_MS = 15 * 60_000;
 export const KNOWN_DEVICE_TTL_MS = 90 * 24 * 60 * 60_000;
+/** Retry-After for a request refused only because earlier checks are still running. */
+export const IN_FLIGHT_RETRY_SECONDS = 1;
 
 /** Hard upper bound on the number of tracked emails (see makeRoom). */
 export const MAX_LOGIN_FAILURE_ENTRIES = 10_000;
@@ -63,6 +83,8 @@ interface FailureEntry {
   lockedUntil: number;
   /** The entry is dropped at this time; it also bounds how long `level` is remembered. */
   expiresAt: number;
+  /** Password checks admitted by beginLoginAttempt that have not finished yet. */
+  inFlight: number;
 }
 
 const store = new Map<string, FailureEntry>();
@@ -124,6 +146,22 @@ function makeRoom(now: number): void {
   }
 }
 
+function newEntry(now: number): FailureEntry {
+  return { failures: 0, windowEnd: now + FAILURE_WINDOW_MS, level: 0, lockedUntil: 0, expiresAt: now + FAILURE_WINDOW_MS, inFlight: 0 };
+}
+
+// Forget the email. An entry that still has checks in flight is reset instead
+// of deleted, so their reservations are not lost.
+function forget(key: string, now: number): void {
+  const entry = store.get(key);
+  if (!entry) return;
+  if (entry.inFlight > 0) {
+    Object.assign(entry, newEntry(now), { inFlight: entry.inFlight });
+  } else {
+    store.delete(key);
+  }
+}
+
 function liveEntry(key: string, now: number): FailureEntry | undefined {
   const entry = store.get(key);
   if (entry && entry.expiresAt <= now) {
@@ -133,11 +171,59 @@ function liveEntry(key: string, now: number): FailureEntry | undefined {
   return entry;
 }
 
-/** Seconds (rounded up) until the email may sign in again, or 0 when it is not locked. */
-export function loginLockRetryAfter(email: string, now: number = Date.now()): number {
-  const entry = liveEntry(emailHash(email), now);
+// Seconds (rounded up, so a fraction of a second left still counts as locked)
+// until the entry's lock ends, or 0 when it is not locked.
+function lockSeconds(entry: FailureEntry | undefined, now: number): number {
   if (!entry || entry.lockedUntil <= now) return 0;
   return Math.ceil((entry.lockedUntil - now) / 1000);
+}
+
+/** Seconds (rounded up) until the email may sign in again, or 0 when it is not locked. */
+export function loginLockRetryAfter(email: string, now: number = Date.now()): number {
+  return lockSeconds(liveEntry(emailHash(email), now), now);
+}
+
+export type LoginAttempt =
+  | { allowed: true; release: () => void }
+  | { allowed: false; retryAfter: number };
+
+/**
+ * Admit one password check for the email, or refuse it with a Retry-After in
+ * seconds. Refused while the email is locked, and while the failures counted so
+ * far plus the checks still running already reach FAILURE_LIMIT (see the
+ * module comment). The caller must call `release` exactly when its check ends,
+ * after recording the failure or the success; calling it twice is harmless.
+ */
+export function beginLoginAttempt(email: string, now: number = Date.now()): LoginAttempt {
+  const key = emailHash(email);
+  let entry = liveEntry(key, now);
+  const locked = lockSeconds(entry, now);
+  if (locked > 0) return { allowed: false, retryAfter: locked };
+  if (entry) {
+    // A live entry's failures are all inside its window (it expires with it).
+    if (entry.failures + entry.inFlight >= FAILURE_LIMIT) {
+      return { allowed: false, retryAfter: IN_FLIGHT_RETRY_SECONDS };
+    }
+  } else {
+    makeRoom(now);
+    entry = newEntry(now);
+    store.set(key, entry);
+  }
+  entry.inFlight++;
+  const reserved = entry;
+  let released = false;
+  return {
+    allowed: true,
+    release() {
+      if (released) return;
+      released = true;
+      // The entry may have been evicted (and even replaced) meanwhile.
+      if (store.get(key) !== reserved) return;
+      reserved.inFlight--;
+      const idle = reserved.inFlight <= 0 && reserved.failures === 0 && reserved.level === 0 && reserved.lockedUntil <= Date.now();
+      if (idle) store.delete(key);
+    },
+  };
 }
 
 /** Count one failed password check for the email; may start (or lengthen) a lock. */
@@ -145,7 +231,8 @@ export function recordLoginFailure(email: string, now: number = Date.now()): voi
   const key = emailHash(email);
   let entry = liveEntry(key, now);
   // Already locked: the lock is in force, nothing to count. This also keeps a
-  // known-device client from escalating the lock while it is in effect.
+  // known-device client from escalating the lock while it is in effect, and
+  // drops a late failure of a reserved check on purpose (see the module comment).
   if (entry && entry.lockedUntil > now) return;
   if (entry) {
     // Delete and re-insert so Map order follows the last activity, which is
@@ -153,7 +240,7 @@ export function recordLoginFailure(email: string, now: number = Date.now()): voi
     store.delete(key);
   } else {
     makeRoom(now);
-    entry = { failures: 0, windowEnd: now + FAILURE_WINDOW_MS, level: 0, lockedUntil: 0, expiresAt: 0 };
+    entry = newEntry(now);
   }
   if (entry.windowEnd <= now) {
     entry.failures = 0;
@@ -182,12 +269,12 @@ export function recordLoginSuccess(email: string, now: number = Date.now()): voi
   const key = emailHash(email);
   const entry = liveEntry(key, now);
   if (entry && entry.lockedUntil > now) return;
-  store.delete(key);
+  forget(key, now);
 }
 
 /** A completed password reset proves ownership: forget the email, lock included. */
-export function clearLoginFailures(email: string): void {
-  store.delete(emailHash(email));
+export function clearLoginFailures(email: string, now: number = Date.now()): void {
+  forget(emailHash(email), now);
 }
 
 // --- known-device cookie -------------------------------------------------
@@ -199,7 +286,10 @@ function deviceKey(): Buffer {
 }
 
 export function knownDeviceCookieName(email: string): string {
-  return `known_device_${emailHash(email).slice(0, 16)}`;
+  // Keyed, so the name does not let anyone who sees a Cookie header test
+  // guessed emails against it.
+  const tag = createHmac("sha256", deviceKey()).update(`name|${emailHash(email)}`).digest("hex").slice(0, 16);
+  return `known_device_${tag}`;
 }
 
 function deviceSignature(email: string, expiresAt: number): string {
