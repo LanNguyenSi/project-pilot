@@ -2,6 +2,7 @@
 
 <!-- Add new entries at the top, newest first. -->
 
+- 2026-12-02T12:35:19Z, Re-stamped after the recent merges; every claim of the stamped docs was re-verified against the merged change.
 - 2026-12-02T08:26:26Z, request-gating-and-sessions re-stamped after #242 (login bucket keyed per email and client IP with hashed keys, rate-limit store bounded at 10,000 buckets). #242 updated the doc's Rate limits section and its citations in the same commit, and they were checked in that PR's review. No further claim changed. Check: `npx -y okf-kit@0.23.0 check --require-anchors docs/okf`.
 - 2026-11-25T13:21:01Z, request-gating-and-sessions re-verified and re-stamped after the
   API client rate-limit handling (`frontend/src/lib/api.ts`: a 429 answer is turned into
