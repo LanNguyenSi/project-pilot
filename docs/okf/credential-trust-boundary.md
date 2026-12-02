@@ -3,7 +3,7 @@ type: invariant
 title: Credential and identity trust boundaries
 description: SESSION_SECRET is the only key material for stored service credentials, and its only other reader is the HMAC key of the login known-device cookie; the GitHub access token is used for sign-in, forwarded once to the three module hosts and never stored; a failed module registration still signs the user in; the MCP server never touches the credential store.
 tags: [credentials, encryption, oauth, identity, mcp]
-timestamp: 2026-12-02T15:02:25Z
+timestamp: 2026-12-02T15:11:21Z
 sources:
   - backend/src/lib/crypto.ts
   - backend/src/config/index.ts

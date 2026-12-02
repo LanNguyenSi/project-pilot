@@ -2,6 +2,13 @@
 
 <!-- Add new entries at the top, newest first. -->
 
+- 2026-12-02T15:11:21Z, credential-trust-boundary, forge-task-migration and request-gating-and-sessions
+  re-verified and re-stamped after `backend/src/routes/forge.ts` changed again (`forgeRequest`
+  parses error bodies tolerantly, the capabilities handler answers `credential_unreadable`).
+  Lines above the AI section grew by five and the limiter moved, so the citations were
+  re-pointed and re-read at HEAD: snapshot 112-119 and 116, link 166-172, `migrateForgeTasks`
+  178-189, limiters 100, 153 and 274; `getCredential` 28-29 is unchanged. No claim needed
+  correction.
 - 2026-12-02T15:02:25Z, credential-trust-boundary, forge-task-migration and request-gating-and-sessions
   re-verified and re-stamped after `backend/src/routes/forge.ts` changed (the magic-fill
   proxy and its capabilities probe now go through `forgeRequest` to `/api/v1/ai-assist`
