@@ -14,8 +14,13 @@
  * one-time OAuth dance; every subsequent visit loads the dashboard directly.
  */
 
+import type { Metadata } from "next";
 import { PageHeader } from "@/components/layout/PageHeader";
 import { Icon } from "@/components/ui";
+
+// This page is a server component, so it carries its own title instead of
+// needing a sibling layout.
+export const metadata: Metadata = { title: "Security" };
 
 const DEPSIGHT_URL =
   process.env.NEXT_PUBLIC_DEPSIGHT_URL ?? "https://depsight.opentriologue.ai";

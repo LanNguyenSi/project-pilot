@@ -1,5 +1,9 @@
+import type { Metadata } from "next";
 import Link from "next/link";
 import { Card } from "@/components/ui";
+
+// Server component: the title rides along here instead of a sibling layout.
+export const metadata: Metadata = { title: "Reset password" };
 
 function BrandMark() {
   return (

@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent } from "react";
 import { useParams, useRouter } from "next/navigation";
 import { apiFetch } from "@/lib/api";
+import { useDocumentTitle } from "@/lib/use-document-title";
 import { Badge, Button, Card, EmptyState, ErrorBanner, Icon, Select, SkeletonRow } from "@/components/ui";
 import { PageHeader } from "@/components/layout/PageHeader";
 import { TaskDetailPanel } from "@/components/TaskDetailPanel";
@@ -62,6 +63,10 @@ export default function ProjectTasksPage() {
     }
     return "list";
   });
+
+  // The tab shows the segment title "Project | project-pilot" until the project
+  // arrives, then the project's own name. Empty name = no override.
+  useDocumentTitle(project?.name ?? "");
 
   useEffect(() => {
     if (!projectId) return;
