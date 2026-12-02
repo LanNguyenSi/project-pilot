@@ -86,3 +86,32 @@ describe("forge wizard stepper", () => {
     expect(screen.getByRole("listitem", { name: "Publish" })).not.toHaveAttribute("aria-current");
   });
 });
+
+// The step row used to force one line and overflowed the viewport at 320 px
+// (measured document scrollWidth 325 at 320). The list now takes its container's
+// width and may wrap onto a second line, so the page never scrolls sideways.
+// jsdom has no layout, so the classes are pinned here; the ARIA wiring the wrap
+// must leave alone is asserted by the two cases above, unmodified.
+function classes(el: HTMLElement) {
+  return el.className.split(/\s+/);
+}
+
+describe("forge wizard stepper reflow at 320 px", () => {
+  it("lets the step list shrink to its container and wrap instead of forcing one row", async () => {
+    renderWizard();
+    const list = await screen.findByRole("list", { name: "Progress" });
+    const c = classes(list);
+    // The list fills its container and may wrap; no fixed width is set, so the
+    // row can never be wider than the viewport.
+    expect(c).toContain("w-full");
+    expect(c).toContain("flex-wrap");
+    expect(c.filter((k) => /^w-/.test(k))).toEqual(["w-full"]);
+    // Still capped at the card width, and the wrapped row keeps a gap.
+    expect(c).toContain("max-w-md");
+    expect(c).toContain("gap-y-2");
+    // The list is still the labelled ordered list of three steps with one
+    // current step after the reflow.
+    expect(within(list).getAllByRole("listitem")).toHaveLength(3);
+    expect(within(list).getAllByRole("listitem").filter((li) => li.getAttribute("aria-current") === "step")).toHaveLength(1);
+  });
+});

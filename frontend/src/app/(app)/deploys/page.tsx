@@ -335,7 +335,16 @@ export default function DeploysPage() {
     const wrapped = (index + tabs.length) % tabs.length;
     const key = tabs[wrapped].key;
     setTab(key);
-    tabRefs.current[key]?.focus();
+    const el = tabRefs.current[key];
+    el?.focus();
+    // The tablist scrolls sideways at narrow widths, so the newly selected tab can
+    // be clipped inside it. focus() alone is not enough: scroll-on-focus treats a
+    // partly visible tab as visible and leaves it half clipped. "nearest" on both
+    // axes scrolls the tablist only, never the page. The typeof guard is there
+    // because jsdom (and any pre-scrollIntoView DOM) has no such method.
+    if (el && typeof el.scrollIntoView === "function") {
+      el.scrollIntoView({ block: "nearest", inline: "nearest" });
+    }
   }
 
   function onTabKeyDown(e: React.KeyboardEvent) {
@@ -398,9 +407,20 @@ export default function DeploysPage() {
         </div>
       )}
 
-      {/* Tab bar */}
+      {/* Tab bar. At 320 px the three labels and their counts need about 330 px,
+          which used to widen the page, so the tablist scrolls sideways on its own
+          and the tabs keep their size (shrink-0, no wrap). Arrow keys move focus
+          and selectTabByIndex scrolls the selected tab fully into that scroll
+          container. pb-px plus -mb-px on the tablist reserve the 1 px each tab's
+          -mb-px overhangs its box, so the scroll container neither clips the
+          selected tab's 2 px underline nor scrolls vertically, and the underline
+          still lands on the wrapper's 1 px border at every width. The focus ring
+          is the repo's brand ring drawn inset rather than the UA ring: a scroll
+          container clips anything painted outside the tab box, and the UA ring
+          sits outside, so three of its four sides disappeared at the container
+          edge. Inset it is always fully painted. */}
       <div className="border-b border-stroke-default mb-6">
-        <div className="flex gap-0" role="tablist" aria-label="Deployment sections">
+        <div className="flex gap-0 overflow-x-auto pb-px -mb-px" role="tablist" aria-label="Deployment sections">
           {tabs.map((t) => (
             <button
               key={t.key}
@@ -414,7 +434,7 @@ export default function DeploysPage() {
               ref={(el) => {
                 tabRefs.current[t.key] = el;
               }}
-              className={`px-4 py-2 text-sm font-medium border-b-2 transition-colors duration-fast -mb-px ${
+              className={`shrink-0 whitespace-nowrap px-4 py-2 text-sm font-medium border-b-2 transition-colors duration-fast -mb-px focus-visible:outline-hidden focus-visible:inset-ring-2 focus-visible:inset-ring-brand-400 ${
                 tab === t.key
                   ? "text-content-primary border-brand-500"
                   : "text-content-secondary border-transparent hover:text-content-primary"

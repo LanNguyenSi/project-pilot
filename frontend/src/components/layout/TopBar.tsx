@@ -35,10 +35,18 @@ export function TopBar({ onMenuClick }: TopBarProps) {
   const { user } = useAuth();
   const [open, setOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
 
-  // Close dropdown on Escape.
+  // Close the dropdown on Escape. When the key came from inside the menu (the
+  // trigger or the popover, i.e. anywhere under menuRef) focus goes back to the
+  // trigger, so a keyboard user keeps their place: the focused popover item is
+  // unmounted and would otherwise drop focus to <body>. When focus is somewhere
+  // else on the page the menu closes and focus stays exactly where it was.
   const handleKey = useCallback((e: KeyboardEvent) => {
-    if (e.key === "Escape") setOpen(false);
+    if (e.key !== "Escape") return;
+    const fromInsideMenu = menuRef.current?.contains(document.activeElement) ?? false;
+    setOpen(false);
+    if (fromInsideMenu) triggerRef.current?.focus();
   }, []);
 
   // Close dropdown on click-outside.
@@ -90,6 +98,7 @@ export function TopBar({ onMenuClick }: TopBarProps) {
           the logout action is never hidden; identity falls back gracefully. */}
       <div className="relative shrink-0" ref={menuRef}>
         <button
+          ref={triggerRef}
           onClick={() => setOpen((o) => !o)}
           aria-expanded={open}
           aria-haspopup="true"

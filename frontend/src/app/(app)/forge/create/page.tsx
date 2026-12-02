@@ -190,8 +190,13 @@ export default function CreateProjectPage() {
           label (and the sr-only "completed" for finished steps) via
           aria-labelledby, so the accessible name is derived from real text.
           Tailwind preflight already resets list styles; list-none is the explicit
-          reset so the visual is identical to the previous flex-of-divs. */}
-      <ol className="flex items-center gap-0 mb-8 max-w-md list-none" aria-label="Progress">
+          reset so the visual is identical to the previous flex-of-divs.
+          w-full + flex-wrap: at 320 px the three labels cannot share one row, so
+          the row wraps onto a second line instead of the list overflowing the
+          viewport (each item keeps its content-based minimum width, so no label is
+          ever clipped, truncated or hidden from the accessible name). From 390 px
+          up all three items still fit one row, so the visual is unchanged there. */}
+      <ol className="flex w-full flex-wrap items-center gap-0 gap-y-2 mb-8 max-w-md list-none" aria-label="Progress">
         {steps.map((step, i) => {
           const isCompleted = i < currentStep;
           const labelId = `forge-step-${step.key}-label`;
