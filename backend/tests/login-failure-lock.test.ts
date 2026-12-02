@@ -440,6 +440,41 @@ describe("per-email failed-login lock", () => {
     expect((await login(VICTIM, "wrong-guess")).status).toBe(401);
   });
 
+  it("an early success does not drop the reservation of a check that is still running", async () => {
+    // One slow wrong-password check is in flight when a fast, correct login on
+    // the same email finishes and releases its own slot.
+    let openGate!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      openGate = resolve;
+    });
+    mockLoginUser.mockImplementation(async (_email: string, password: string) => {
+      if (password === "slow") {
+        await gate;
+        throw new Error("Invalid credentials");
+      }
+      if (password === "right-password") return { id: "u1", email: VICTIM, name: "Victim" };
+      throw new Error("Invalid credentials");
+    });
+    const slow = login(VICTIM, "slow");
+    await new Promise((r) => setTimeout(r, 15));
+    expect((await login(VICTIM, "right-password")).status).toBe(200);
+
+    // The slow check still holds a slot: only FAILURE_LIMIT - 1 more checks fit.
+    for (let i = 0; i < FAILURE_LIMIT - 1; i++) {
+      expect((await login(VICTIM, "wrong-guess")).status).toBe(401);
+    }
+    const refused = await login(VICTIM, "wrong-guess");
+    expect(refused.status).toBe(429);
+    expect(refused.headers.get("Retry-After")).toBe(String(IN_FLIGHT_RETRY_SECONDS));
+
+    openGate();
+    expect((await slow).status).toBe(401);
+    // Its failure was the tenth: the lock is now in force.
+    const locked = await login(VICTIM, "wrong-guess");
+    expect(locked.status).toBe(429);
+    expect(locked.headers.get("Retry-After")).toBe(String(LOCK_BASE_MS / 1000));
+  });
+
   it("known-device requests are not reserved or refused by the reservations (documented exemption)", async () => {
     mockLoginUser.mockResolvedValueOnce({ id: "u1", email: VICTIM, name: "Victim" });
     const cookie = deviceCookieFrom(await login(VICTIM, "right-password"), VICTIM);
@@ -574,6 +609,19 @@ describe("the failure store is bounded and swept", () => {
       attempt.release();
       attempt.release();
     }
+    expect(loginFailureStoreSizeForTests()).toBe(0);
+  });
+
+  it("the entry stays until the last running check is released", () => {
+    const first = beginLoginAttempt("a@x.io");
+    const second = beginLoginAttempt("a@x.io");
+    if (first.allowed) first.release();
+    expect(loginFailureStoreSizeForTests()).toBe(1);
+    // The second check still holds a slot: nine more are admitted, not ten.
+    const more = Array.from({ length: FAILURE_LIMIT }, () => beginLoginAttempt("a@x.io"));
+    expect(more.filter((r) => r.allowed)).toHaveLength(FAILURE_LIMIT - 1);
+    if (second.allowed) second.release();
+    for (const r of more) if (r.allowed) r.release();
     expect(loginFailureStoreSizeForTests()).toBe(0);
   });
 

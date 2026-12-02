@@ -38,7 +38,7 @@ third, separate trust domain with its own keys.
 - `SESSION_SECRET` is the root of every stored credential's encryption key,
   and the only other thing in the backend that reads it is the HMAC subkey
   of the login known-device cookie
-  (`backend/src/middleware/login-failure-lock.ts:285#"project-pilot:login-known-device:v1"`),
+  (`backend/src/middleware/login-failure-lock.ts:288#"project-pilot:login-known-device:v1"`),
   which only exempts a returning browser from the failed-login lock (and
   keys that cookie's name). Sessions
   do not use it.

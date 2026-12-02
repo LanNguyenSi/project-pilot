@@ -200,8 +200,11 @@ export function beginLoginAttempt(email: string, now: number = Date.now()): Logi
   const locked = lockSeconds(entry, now);
   if (locked > 0) return { allowed: false, retryAfter: locked };
   if (entry) {
-    // A live entry's failures are all inside its window (it expires with it).
-    if (entry.failures + entry.inFlight >= FAILURE_LIMIT) {
+    // Failures of a window that has ended no longer count (the same rule
+    // recordLoginFailure applies before it counts the next one). Entries are
+    // dropped when their window ends, so today this only guards that invariant.
+    const counted = entry.windowEnd > now ? entry.failures : 0;
+    if (counted + entry.inFlight >= FAILURE_LIMIT) {
       return { allowed: false, retryAfter: IN_FLIGHT_RETRY_SECONDS };
     }
   } else {

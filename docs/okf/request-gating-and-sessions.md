@@ -228,7 +228,7 @@ failures within 15 minutes
 (`backend/src/middleware/login-failure-lock.ts:66#"FAILURE_WINDOW_MS = 15 * 60_000"`)
 lock that email for 1 minute, and each further lock that follows without a
 clean success doubles the time up to a cap of 15 minutes
-(`backend/src/middleware/login-failure-lock.ts:252#"LOCK_CAP_MS);"`). The
+(`backend/src/middleware/login-failure-lock.ts:255#"LOCK_CAP_MS);"`). The
 route reserves a slot before any password is checked: a locked email, or one
 whose counted failures plus running checks already reach ten, is refused with
 the same 429 `rate_limited` body for every email, known or not, so the answer
@@ -247,7 +247,7 @@ To keep a stranger from locking the owner out, a successful login also sets a
 `known_device_<id>` cookie (httpOnly, SameSite Strict, 90 days) holding an
 expiry and an HMAC over the email hash and that expiry, keyed with a subkey
 derived from `SESSION_SECRET`, so no new setting is needed
-(`backend/src/middleware/login-failure-lock.ts:285#"project-pilot:login-known-device:v1"`).
+(`backend/src/middleware/login-failure-lock.ts:288#"project-pilot:login-known-device:v1"`).
 The cookie's name carries a keyed tag of the email (an HMAC under the same
 subkey), not a plain hash, so a Cookie header does not let anyone test guessed
 emails. A request carrying a valid cookie for the submitted email skips the
@@ -255,7 +255,7 @@ lock check and the reservation and is still judged by its password; a forged,
 expired or other-email cookie does not exempt. Its failures still count, but
 a failure that lands while the lock is in force is dropped on purpose, whoever
 sent it, so one device cannot lengthen a lock at will
-(`backend/src/middleware/login-failure-lock.ts:236#"entry.lockedUntil > now"`).
+(`backend/src/middleware/login-failure-lock.ts:239#"entry.lockedUntil > now"`).
 The store is a separate in-memory map bounded at 10,000 emails, swept every
 five minutes, whose eviction takes unlocked entries before locked ones
 (`backend/src/middleware/login-failure-lock.ts:137#"entry.lockedUntil <= now"`).
