@@ -10,6 +10,7 @@ sources:
   - backend/src/middleware/csrf.ts
   - backend/src/middleware/cors.ts
   - backend/src/middleware/rate-limit.ts
+  - backend/src/middleware/login-failure-lock.ts
   - backend/src/middleware/rate-limit-keys.ts
   - backend/src/middleware/security.ts
   - backend/src/routes/auth.ts
@@ -45,7 +46,8 @@ all of them.
   write, the forge magic-fill proxy and the five expensive proxy routes
   (deploy probe-vps and install-relay, team sync, forge generate and
   publish), and their client address is correct only behind exactly one
-  reverse proxy that appends to `X-Forwarded-For`.
+  reverse proxy that appends to `X-Forwarded-For`. Login adds a per-email
+  failed-password lock that does not depend on the client address.
 - The Content-Security-Policy comes from the frontend; the backend sends
   none.
 
@@ -84,7 +86,7 @@ Each protected router registers it itself:
 `backend/src/routes/tasks.ts:40#"tasks.use("`, and
 `backend/src/routes/deploy.ts:84#"deploy.use("`. In the auth router only
 `GET /api/auth/me` is protected
-(`backend/src/routes/auth.ts:133#"auth.get("`). `GET /api/health` has no
+(`backend/src/routes/auth.ts:173#"auth.get("`). `GET /api/health` has no
 check (`backend/src/routes/health.ts:7#"health.get("`), and neither do the
 two OAuth routes.
 
@@ -95,7 +97,7 @@ A session token is 32 random bytes, hex-encoded
 `Session` row stores its SHA-256 hash
 (`backend/src/services/auth.ts:100-101#"update(token)"`). Password sign-in and
 GitHub sign-in create the row the same way, with a 30-day expiry
-(`backend/src/routes/auth.ts:51-57#"data: { tokenHash, userId, expiresAt },"`,
+(`backend/src/routes/auth.ts:59-65#"data: { tokenHash, userId, expiresAt },"`,
 `backend/src/routes/oauth.ts:50-57#"return token;"`). The expiry is fixed at
 creation; `requireAuth` does not extend it.
 
@@ -103,7 +105,7 @@ The two flows differ in the cookie's `SameSite` attribute:
 
 - Login and the bootstrap-only register (closed with 403 unless
   `ALLOW_FIRST_PASSWORD_ACCOUNT=true` and no user exists) set `SameSite=Strict`
-  (`backend/src/routes/auth.ts:41-47#"maxAge: SESSION_MAX_AGE,"`). The route's
+  (`backend/src/routes/auth.ts:49-55#"maxAge: SESSION_MAX_AGE,"`). The route's
   count is only the early refusal: `registerUser` counts again inside the create
   transaction behind a transaction-scoped advisory lock, so two concurrent
   bootstrap requests create at most one user and the loser gets the same 403
@@ -119,12 +121,12 @@ login and Lax for GitHub sign-in
 (`backend/src/middleware/csrf.ts:5-7#"sign-in), this provides double protection."`).
 
 A session ends when it expires, on logout, which deletes the row and clears
-the cookie (`backend/src/routes/auth.ts:122-128#"deleteCookie(c, "`), or on a
+the cookie (`backend/src/routes/auth.ts:162-168#"deleteCookie(c, "`), or on a
 password reset, which deletes every session of that user
-(`backend/src/routes/auth.ts:221-225#"prisma.session.deleteMany({ where: { userId: reset.userId } }),"`). A signed-in user can also end every session except
+(`backend/src/routes/auth.ts:261-265#"prisma.session.deleteMany({ where: { userId: reset.userId } }),"`). A signed-in user can also end every session except
 the current one with `POST /auth/sessions/revoke-others`; `GET /auth/sessions`
 counts the unexpired ones
-(`backend/src/routes/auth.ts:231-253#"return c.json({ ok: true, revoked: count });"`).
+(`backend/src/routes/auth.ts:276-298#"return c.json({ ok: true, revoked: count });"`).
 
 The OAuth `state` cookie is separate: Lax, ten minutes
 (`backend/src/routes/oauth.ts:76-83#"maxAge: STATE_COOKIE_MAX_AGE,"`), always
@@ -145,10 +147,10 @@ frontend's `apiFetch` sends the header on every call, together with
 
 Eleven routes are limited, each per minute:
 
-- register, 5 (`backend/src/routes/auth.ts:90#"rateLimit({ max: 5, windowMs: 60_000 })"`),
-- login, 10, also per email and client address (`backend/src/routes/auth.ts:108#"keyGenerator: emailKey"`),
-- forgot-password, 3, also per email and client address (`backend/src/routes/auth.ts:179#"max: 3"`),
-- reset-password, 5 (`backend/src/routes/auth.ts:205#"rateLimit({ max: 5, windowMs: 60_000 })"`),
+- register, 5 (`backend/src/routes/auth.ts:98#"rateLimit({ max: 5, windowMs: 60_000 })"`),
+- login, 10, also per email and client address (`backend/src/routes/auth.ts:121#"keyGenerator: emailKey"`), plus a failed-password lock per email across all addresses (below),
+- forgot-password, 3, also per email and client address (`backend/src/routes/auth.ts:219#"max: 3"`),
+- reset-password, 5 (`backend/src/routes/auth.ts:245#"rateLimit({ max: 5, windowMs: 60_000 })"`),
 - `PUT /api/credentials`, 10, also per signed-in user id, so an account that
   writes from many addresses is still capped
   (`backend/src/routes/credentials.ts:38#"keyGenerator: userKey"`),
@@ -186,13 +188,14 @@ address to the identity key
 (`backend/src/middleware/rate-limit.ts:55#"id:${id}|ip:${ip}:${scope}"`),
 so an attacker who knows an email can only use up the bucket of their own
 address and cannot lock the owner out from another one; the price is that a
-guess spread over many addresses is capped only per address. A route
+guess spread over many addresses is capped only per address by these
+buckets (login closes that gap with the failed-password lock below). A route
 can pin both keys to one fixed bucket name with the `bucket` option
 (`backend/src/middleware/rate-limit.ts:157#"bucket?: string;"`), which
 replaces the path so all its variants share one quota; every route that
 does not set it keeps the path in both keys. The
 email key is read from the cached request body and normalized to lower case
-(`backend/src/routes/auth.ts:21-24#"body.email.toLowerCase().trim()"`). A
+(`backend/src/routes/auth.ts:29-32#"body.email.toLowerCase().trim()"`). A
 breach answers 429 with `Retry-After`
 (`backend/src/middleware/rate-limit.ts:188-192#"429,"`).
 
@@ -215,6 +218,51 @@ create up to max+1 keys per limited route per window by varying the email, so
 a few hundred addresses can fill it; the identity part of a key is a
 fixed-length SHA-256 hash, so the memory is bounded by the entry count times
 a fixed key size.
+
+### Failed-login lock per email
+
+The limiter above counts requests, so a password guess spread over many
+addresses is capped only per address. Login therefore also counts failed
+password checks per normalised email, whatever address they come from. Ten
+failures within 15 minutes
+(`backend/src/middleware/login-failure-lock.ts:66#"FAILURE_WINDOW_MS = 15 * 60_000"`)
+lock that email for 1 minute, and each further lock that follows without a
+clean success doubles the time up to a cap of 15 minutes
+(`backend/src/middleware/login-failure-lock.ts:255#"LOCK_CAP_MS);"`). The
+route reserves a slot before any password is checked: a locked email, or one
+whose counted failures plus running checks already reach ten, is refused with
+the same 429 `rate_limited` body for every email, known or not, so the answer
+does not say whether the account exists, and a burst of parallel guesses
+cannot get more than ten checks through (the refusal caused only by the
+reservations carries `Retry-After: 1`)
+(`backend/src/routes/auth.ts:132#"429);"`). Failures are counted in the
+catch around `loginUser`, which unknown emails, OAuth-only accounts and wrong
+passwords all reach alike
+(`backend/src/routes/auth.ts:143#"recordLoginFailure(email);"`). A success
+while the email is not locked, and a completed password reset
+(`backend/src/routes/auth.ts:270#"clearLoginFailures(updatedUser.email);"`),
+forget the email; a success while it is locked does not end the lock.
+
+To keep a stranger from locking the owner out, a successful login also sets a
+`known_device_<id>` cookie (httpOnly, SameSite Strict, 90 days) holding an
+expiry and an HMAC over the email hash and that expiry, keyed with a subkey
+derived from `SESSION_SECRET`, so no new setting is needed
+(`backend/src/middleware/login-failure-lock.ts:288#"project-pilot:login-known-device:v1"`).
+The cookie's name carries a keyed tag of the email (an HMAC under the same
+subkey), not a plain hash, so a Cookie header does not let anyone test guessed
+emails. A request carrying a valid cookie for the submitted email skips the
+lock check and the reservation and is still judged by its password; a forged,
+expired or other-email cookie does not exempt. Its failures still count, but
+a failure that lands while the lock is in force is dropped on purpose, whoever
+sent it, so one device cannot lengthen a lock at will
+(`backend/src/middleware/login-failure-lock.ts:239#"entry.lockedUntil > now"`).
+The store is a separate in-memory map bounded at 10,000 emails, swept every
+five minutes, whose eviction takes unlocked entries before locked ones
+(`backend/src/middleware/login-failure-lock.ts:137#"entry.lockedUntil <= now"`).
+Residuals: the counters are lost on restart and kept per process; a device
+without the cookie stays lockable while an attack lasts, at most 15 minutes at
+a time; forgot-password has no failure lock and keeps the per email and client
+address bucket (`identityPerClientIp`).
 
 ## Header split between frontend and backend
 

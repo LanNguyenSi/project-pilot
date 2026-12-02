@@ -8,6 +8,14 @@ import { prisma } from "../lib/prisma.js";
 import { config } from "../config/index.js";
 import { requireAuth } from "../middleware/auth.js";
 import { rateLimit } from "../middleware/rate-limit.js";
+import {
+  clearLoginFailures,
+  hasKnownDevice,
+  beginLoginAttempt,
+  recordLoginFailure,
+  recordLoginSuccess,
+  setKnownDeviceCookie,
+} from "../middleware/login-failure-lock.js";
 import type { AppEnv } from "../types/hono.js";
 
 const auth = new Hono<AppEnv>();
@@ -104,17 +112,49 @@ auth.post("/register", rateLimit({ max: 5, windowMs: 60_000 }), requireRegistrat
   }
 });
 
-// POST /auth/login — 10 attempts per minute
+// POST /auth/login: 10 attempts per minute per client IP and per (email, IP),
+// plus a failed-password lock per email across every client address (see
+// middleware/login-failure-lock.ts). A locked email answers 429 with
+// Retry-After before any password is checked, for known and unknown emails
+// alike; a browser holding a valid known-device cookie for the email skips
+// that lock check and still has to pass the password check.
 auth.post("/login", rateLimit({ max: 10, windowMs: 60_000, keyGenerator: emailKey, identityPerClientIp: true }), zValidate("json", loginSchema), async (c) => {
   const { email, password } = c.req.valid("json");
 
+  // A request without a valid known-device cookie reserves a password-check
+  // slot first: the reservation, not only the counter, is what bounds parallel
+  // guesses (see middleware/login-failure-lock.ts). A known device skips it.
+  let attempt: ReturnType<typeof beginLoginAttempt> | undefined;
+  if (!hasKnownDevice(c, email)) {
+    attempt = beginLoginAttempt(email);
+    if (!attempt.allowed) {
+      c.header("Retry-After", String(attempt.retryAfter));
+      return c.json({ error: "rate_limited", message: "Too many requests. Please try again later." }, 429);
+    }
+  }
+
   try {
-    const user = await loginUser(email, password);
-    const token = await createSession(user.id);
-    setSessionCookie(c, token);
-    return c.json({ user });
-  } catch {
-    return c.json({ error: "invalid_credentials", message: "Invalid email or password" }, 401);
+    let user: Awaited<ReturnType<typeof loginUser>>;
+    try {
+      user = await loginUser(email, password);
+    } catch {
+      // Unknown email, OAuth-only account and wrong password all land here and
+      // are counted alike, so the counter carries no enumeration signal.
+      recordLoginFailure(email);
+      return c.json({ error: "invalid_credentials", message: "Invalid email or password" }, 401);
+    }
+    recordLoginSuccess(email);
+
+    try {
+      const token = await createSession(user.id);
+      setSessionCookie(c, token);
+      setKnownDeviceCookie(c, email);
+      return c.json({ user });
+    } catch {
+      return c.json({ error: "invalid_credentials", message: "Invalid email or password" }, 401);
+    }
+  } finally {
+    if (attempt?.allowed) attempt.release();
   }
 });
 
@@ -218,11 +258,16 @@ auth.post("/reset-password", rateLimit({ max: 5, windowMs: 60_000 }), zValidate(
     return c.json({ error: "invalid_token", message: "Invalid or expired reset link" }, 400);
   }
 
-  await prisma.$transaction([
+  const [updatedUser] = await prisma.$transaction([
     prisma.user.update({ where: { id: reset.userId }, data: { passwordHash } }),
     prisma.passwordReset.update({ where: { id: reset.id }, data: { usedAt: new Date() } }),
     prisma.session.deleteMany({ where: { userId: reset.userId } }),
   ]);
+
+  // A reset proves ownership of the account: it ends a failed-login lock on
+  // the account's email. An account without an email (GitHub sign-in that hid
+  // its address) has no lock to end.
+  if (updatedUser.email) clearLoginFailures(updatedUser.email);
 
   return c.json({ ok: true });
 });

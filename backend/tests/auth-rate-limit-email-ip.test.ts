@@ -39,6 +39,7 @@ vi.mock("../src/middleware/auth.js", () => ({
 import { auth } from "../src/routes/auth.js";
 import { loginUser } from "../src/services/auth.js";
 import { resetRateLimitStoreForTests, rateLimitStoreSizeForTests } from "../src/middleware/rate-limit.js";
+import { knownDeviceCookieName, makeKnownDeviceValue, resetLoginFailureStoreForTests } from "../src/middleware/login-failure-lock.js";
 
 const mockLoginUser = vi.mocked(loginUser);
 
@@ -46,10 +47,10 @@ const VICTIM = "victim@example.com";
 const ATTACKER_IP = "198.51.100.10";
 const OWNER_IP = "198.51.100.20";
 
-function postFrom(ip: string, path: string, body: unknown) {
+function postFrom(ip: string, path: string, body: unknown, extraHeaders: Record<string, string> = {}) {
   return auth.request(path, {
     method: "POST",
-    headers: { "content-type": "application/json", "x-forwarded-for": ip },
+    headers: { "content-type": "application/json", "x-forwarded-for": ip, ...extraHeaders },
     body: JSON.stringify(body),
   });
 }
@@ -57,10 +58,14 @@ function postFrom(ip: string, path: string, body: unknown) {
 describe("login and forgot-password count the identity bucket per email and client IP", () => {
   beforeEach(() => {
     resetRateLimitStoreForTests();
+    resetLoginFailureStoreForTests();
     mockLoginUser.mockReset();
     mockLoginUser.mockRejectedValue(new Error("Invalid credentials"));
   });
-  afterEach(() => resetRateLimitStoreForTests());
+  afterEach(() => {
+    resetRateLimitStoreForTests();
+    resetLoginFailureStoreForTests();
+  });
 
   it("login: ten attempts for the victim's email from one address do not lock the victim out from another", async () => {
     for (let i = 0; i < 10; i++) {
@@ -72,9 +77,14 @@ describe("login and forgot-password count the identity bucket per email and clie
     expect(limited.status).toBe(429);
     expect(Number(limited.headers.get("Retry-After"))).toBeGreaterThan(0);
 
-    // The account owner, from another address, still gets a normal answer.
+    // The account owner, from another address, still gets a normal answer from
+    // the limiter's buckets. Ten failures also reach the per-email failure
+    // lock, which a returning device passes with its known-device cookie (the
+    // lock itself is covered in login-failure-lock.test.ts).
     mockLoginUser.mockResolvedValue({ id: "u1", email: VICTIM, name: "Victim" });
-    const owner = await postFrom(OWNER_IP, "/login", { email: VICTIM, password: "right-password" });
+    const owner = await postFrom(OWNER_IP, "/login", { email: VICTIM, password: "right-password" }, {
+      cookie: `${knownDeviceCookieName(VICTIM)}=${makeKnownDeviceValue(VICTIM)}`,
+    });
     expect(owner.status).toBe(200);
   });
 
