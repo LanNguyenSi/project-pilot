@@ -195,8 +195,22 @@ export default function CreateProjectPage() {
           the row wraps onto a second line instead of the list overflowing the
           viewport (each item keeps its content-based minimum width, so no label is
           ever clipped, truncated or hidden from the accessible name). From 390 px
-          up all three items still fit one row, so the visual is unchanged there. */}
-      <ol className="flex w-full flex-wrap items-center gap-0 gap-y-2 mb-8 max-w-md list-none" aria-label="Progress">
+          up all three items still fit one row, so the visual is unchanged there.
+          Connector rule: the 1 px line between two steps is a flex item that
+          stretches to fill its item, so when the last item of a wrapped row keeps
+          a trailing connector that connector dangles at the row end pointing at a
+          step that wrapped onto the next line. The row is a single line from about
+          349 px up, so each connector is hidden below 360 px (and shown from there
+          up), which leaves no dangling connector in the wrap zone while every width
+          from 360 px up keeps its connectors exactly as before. The row still wraps
+          below 360 px: with both connectors hidden the three items need about
+          288 px and the list is 272 px wide at 320 px. Hiding a connector also
+          takes away the mx-3 space it carried, which left the "Configure" label
+          flush against the "2" circle at 320 px (measured gap 0), so the list keeps
+          a gap-x-3 below that breakpoint (measured 12 px column gap, 49 px from the
+          label to the next circle) and drops it from 360 px (min-[360px]:gap-x-0),
+          where the connectors' mx-3 spaces the steps by 24 px again. */}
+      <ol className="flex w-full flex-wrap items-center gap-x-3 min-[360px]:gap-x-0 gap-y-2 mb-8 max-w-md list-none" aria-label="Progress">
         {steps.map((step, i) => {
           const isCompleted = i < currentStep;
           const labelId = `forge-step-${step.key}-label`;
@@ -230,7 +244,7 @@ export default function CreateProjectPage() {
                 {isCompleted && <span id={stateId} className="sr-only">completed</span>}
               </div>
               {i < steps.length - 1 && (
-                <div className={`flex-1 h-px mx-3 ${i < currentStep ? "bg-accent-green" : "bg-surface-overlay"}`} />
+                <div className={`hidden min-[360px]:block flex-1 h-px mx-3 ${i < currentStep ? "bg-accent-green" : "bg-surface-overlay"}`} />
               )}
             </li>
           );
