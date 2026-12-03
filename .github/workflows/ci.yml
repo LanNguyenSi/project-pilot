@@ -262,6 +262,23 @@ jobs:
         run: |
           found=$(docker run --rm --entrypoint find project-pilot-backend dist -name '*.test.js')
           [ -z "$found" ] || { echo "backend image dist carries compiled test files: $found" >&2; exit 1; }
+      - name: Backend image runs the password worker pool
+        env:
+          # The pool module loads the app config, which requires these two
+          # keys at startup; dummies only, nothing connects anywhere.
+          DATABASE_URL: postgresql://ci:ci@db.invalid/ci
+          SESSION_SECRET: ci-image-proof-secret-0123456789
+        run: |
+          docker run --rm --entrypoint node \
+            -e DATABASE_URL="$DATABASE_URL" -e SESSION_SECRET="$SESSION_SECRET" \
+            project-pilot-backend -e "
+            const pool = require('./dist/lib/password-pool/index.js');
+            (async () => {
+              const made = await pool.hash('x', 4);
+              const ok = await pool.compare('x', made);
+              if (!ok) throw new Error('pool compare rejected its own hash');
+              await pool.closePasswordPool();
+            })().catch((err) => { console.error(err); process.exit(1); });"
       - name: Frontend image runs as node and carries its runtime files
         run: |
           img=project-pilot-frontend

@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
+import { Hono } from "hono";
 
 // Neutralize rate limiting — it has its own test suite; here it would cause
 // flaky 429s across repeated requests within the same in-memory store window.
@@ -751,5 +752,53 @@ describe("password pool overload", () => {
       expect(retryAfter).toBe("1");
       expect(body).toEqual(BUSY_BODY);
     }
+  });
+});
+
+// Only a busy pool is the route's 503. A plain failure of the token lookup or
+// of the hash is a server error: the route rethrows, so the mounted app's
+// onError answers its generic 500 with no Retry-After and no auth_busy body.
+// A fresh parent Hono with app.ts's generic onError branch stands in for the
+// mounted app.
+describe("POST /auth/reset-password unexpected errors", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  const parent = new Hono();
+  parent.onError((_err, c) => c.json({ error: "Internal server error" }, 500));
+  parent.route("/auth", auth);
+
+  function postReset(body: unknown) {
+    return parent.request("/auth/reset-password", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(body),
+    });
+  }
+
+  it("token lookup rejects with a plain Error: generic 500 from onError, not 503 auth_busy", async () => {
+    mockPasswordReset.findFirst.mockRejectedValue(new Error("prisma down"));
+    mockHashPassword.mockResolvedValue("$2b$12$fakehashfakehashfakehashfakehashfakehashfakehash");
+
+    const res = await postReset({ token: "t", password: "newpassword123" });
+
+    expect(res.status).toBe(500);
+    expect(res.headers.get("Retry-After")).toBeNull();
+    expect(await res.json()).toEqual({ error: "Internal server error" });
+    expect(mockTransaction).not.toHaveBeenCalled();
+  });
+
+  it("the hash rejects with a plain Error: generic 500 from onError, not 503 auth_busy", async () => {
+    mockPasswordReset.findFirst.mockResolvedValue({ id: "reset1", userId: "u1" });
+    mockHashPassword.mockRejectedValue(new Error("worker exploded"));
+
+    const res = await postReset({ token: "t", password: "newpassword123" });
+
+    expect(res.status).toBe(500);
+    expect(res.headers.get("Retry-After")).toBeNull();
+    expect(await res.json()).toEqual({ error: "Internal server error" });
+    expect(mockTransaction).not.toHaveBeenCalled();
+    expect(mockPrismaUser.update).not.toHaveBeenCalled();
   });
 });

@@ -99,6 +99,59 @@ describe("password pool (real workers)", () => {
     30_000,
   );
 
+  it(
+    "a worker-level error event rejects its in-flight job without killing the process, and a later submit runs on a replacement worker",
+    async () => {
+      const inFlight = hash("error-event", 12);
+      expect(poolInternals.busyWorkerCount()).toBe(1);
+      const rejects = expect(inFlight).rejects.toThrow(/worker stopped/);
+      const [managed] = [...poolInternals.workers];
+      // Worker-level failure injected through the pool's own test surface:
+      // a real one is emitted by the machinery on the next tick, this fires
+      // the same event synchronously. Without the `error` listener Node
+      // rethrows it on the main thread and the process dies; with it the
+      // pool treats the worker exactly like a crash.
+      managed.worker.emit("error", new Error("injected worker-level failure"));
+      expect(poolInternals.workers.has(managed)).toBe(false);
+
+      await rejects;
+      // End the dead thread for the test suite (a real one died with the
+      // event); the pool has already forgotten the worker, so this is not
+      // what replaces it.
+      await managed.worker.terminate();
+      expect(poolInternals.workers.size).toBe(0);
+
+      // A later submit runs on a replacement worker: the pool rebuilds itself.
+      expect(await hash("after-error-event", 4)).toMatch(/^\$2[aby]\$/);
+      expect(poolInternals.workers.size).toBe(1);
+    },
+    30_000,
+  );
+
+  it("the worker-gone log carries the failure but never the job's password", async () => {
+    const secret = "sentinel-password-never-logged";
+    const inFlight = hash(secret, 12);
+    expect(poolInternals.busyWorkerCount()).toBe(1);
+    const rejects = expect(inFlight).rejects.toThrow(/worker stopped/);
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    const [managed] = [...poolInternals.workers];
+    managed.worker.emit("error", new Error("injected logging failure"));
+
+    await rejects;
+    await managed.worker.terminate();
+    try {
+      expect(errorSpy).toHaveBeenCalled();
+      const logged = errorSpy.mock.calls
+        .map((args) => args.map((arg) => String(arg)).join(" "))
+        .join("\n");
+      // The failure itself is logged, the job's data is not.
+      expect(logged).toContain("injected logging failure");
+      expect(logged).not.toContain(secret);
+    } finally {
+      errorSpy.mockRestore();
+    }
+  }, 30_000);
+
   it("close() rejects queued jobs, ends the workers and refuses later submits", async () => {
     const running = hash("running", 12);
     const queued = hash("queued", 12);
