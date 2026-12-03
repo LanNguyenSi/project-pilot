@@ -2,6 +2,14 @@
 
 <!-- Add new entries at the top, newest first. -->
 
+- 2026-12-03T17:41:40Z, credential-trust-boundary and request-gating-and-sessions re-verified
+  and re-stamped after password hashing moved into the bounded worker pool
+  (`backend/src/lib/password-pool/`), which shifted lines in `backend/src/config/index.ts`,
+  `backend/src/routes/auth.ts` and `backend/src/services/auth.ts`; the citations were
+  re-pointed and re-read at HEAD. The pool reads no secret, and a busy pool answers 503
+  before the failed-login lock is counted, so no claim needed correction. The
+  `backend/src/routes/forge.ts` claims were re-read as well (requireAuth at 20,
+  `getCredential` 28-29, limiters 100, 153 and 274, capabilities unlimited): unchanged.
 - 2026-12-02T15:11:21Z, credential-trust-boundary, forge-task-migration and request-gating-and-sessions
   re-verified and re-stamped after `backend/src/routes/forge.ts` changed again (`forgeRequest`
   parses error bodies tolerantly, the capabilities handler answers `credential_unreadable`).
