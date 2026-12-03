@@ -162,8 +162,15 @@ describe("password pool (real workers)", () => {
     const queuedRejects = expect(queued).rejects.toBeInstanceOf(PasswordPoolBusyError);
     const runningRejects = expect(running).rejects.toThrow(/worker stopped/);
 
-    await expect(closePasswordPool()).resolves.toBeUndefined();
-    await Promise.all([queuedRejects, runningRejects]);
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      await expect(closePasswordPool()).resolves.toBeUndefined();
+      await Promise.all([queuedRejects, runningRejects]);
+      // The workers close() terminates are no crash: nothing is logged.
+      expect(errorSpy.mock.calls.some((c) => String(c[0]).includes("worker gone"))).toBe(false);
+    } finally {
+      errorSpy.mockRestore();
+    }
 
     expect(poolInternals.workers.size).toBe(0);
     expect(poolInternals.isClosed()).toBe(true);

@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 // The shutdown cleanup wiring (src/server-cleanup.ts), driven with fakes:
@@ -105,5 +107,16 @@ describe("runShutdownCleanup", () => {
     mockDisconnect.mockResolvedValue(undefined);
     mockClosePool.mockRejectedValue(poolError);
     await expect(runShutdownCleanup()).rejects.toBe(poolError);
+  });
+});
+
+describe("server.ts wiring", () => {
+  // The entrypoint cannot be imported in a test (it starts the server), so
+  // its one job, handing runShutdownCleanup to the shutdown handler, is
+  // pinned on its source text.
+  it("passes runShutdownCleanup as the shutdown cleanup", () => {
+    const source = readFileSync(join(__dirname, "../src/server.ts"), "utf8");
+    expect(source).toMatch(/^import \{ runShutdownCleanup \} from "\.\/server-cleanup\.js";$/m);
+    expect(source).toMatch(/^\s*cleanup: runShutdownCleanup,$/m);
   });
 });

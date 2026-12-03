@@ -133,10 +133,14 @@ function startWorker(): ManagedWorker {
     // Worker-level failures are operator-visible: log the error message (the
     // `error` event) or the exit code (the `exit` event). Only this: the job
     // carries a password and a hash, and neither may ever reach the logs.
-    console.error(
-      "[password-pool] worker gone:",
-      detail instanceof Error ? detail.message : `exit code ${String(detail)}`,
-    );
+    // close() terminates every worker on purpose: that exit is no failure
+    // and is not logged, so a logged line always means a crash.
+    if (!closed) {
+      console.error(
+        "[password-pool] worker gone:",
+        detail instanceof Error ? detail.message : `exit code ${String(detail)}`,
+      );
+    }
     if (job) finishJob(job, new Error("password hash worker stopped unexpectedly"), undefined);
     // A crashed worker is replaced on the next submit (the size check there),
     // or right here when jobs are already waiting.
