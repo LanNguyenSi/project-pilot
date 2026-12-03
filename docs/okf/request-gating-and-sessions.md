@@ -86,18 +86,18 @@ Each protected router registers it itself:
 `backend/src/routes/tasks.ts:40#"tasks.use("`, and
 `backend/src/routes/deploy.ts:84#"deploy.use("`. In the auth router only
 `GET /api/auth/me` is protected
-(`backend/src/routes/auth.ts:173#"auth.get("`). `GET /api/health` has no
+(`backend/src/routes/auth.ts:196#"auth.get("`). `GET /api/health` has no
 check (`backend/src/routes/health.ts:7#"health.get("`), and neither do the
 two OAuth routes.
 
 ## Session model
 
 A session token is 32 random bytes, hex-encoded
-(`backend/src/services/auth.ts:96-97#"randomBytes(32).toString("`), and the
+(`backend/src/services/auth.ts:100-101#"randomBytes(32).toString("`), and the
 `Session` row stores its SHA-256 hash
-(`backend/src/services/auth.ts:100-101#"update(token)"`). Password sign-in and
+(`backend/src/services/auth.ts:104-105#"update(token)"`). Password sign-in and
 GitHub sign-in create the row the same way, with a 30-day expiry
-(`backend/src/routes/auth.ts:59-65#"data: { tokenHash, userId, expiresAt },"`,
+(`backend/src/routes/auth.ts:60-66#"data: { tokenHash, userId, expiresAt },"`,
 `backend/src/routes/oauth.ts:50-57#"return token;"`). The expiry is fixed at
 creation; `requireAuth` does not extend it.
 
@@ -105,11 +105,11 @@ The two flows differ in the cookie's `SameSite` attribute:
 
 - Login and the bootstrap-only register (closed with 403 unless
   `ALLOW_FIRST_PASSWORD_ACCOUNT=true` and no user exists) set `SameSite=Strict`
-  (`backend/src/routes/auth.ts:49-55#"maxAge: SESSION_MAX_AGE,"`). The route's
+  (`backend/src/routes/auth.ts:50-56#"maxAge: SESSION_MAX_AGE,"`). The route's
   count is only the early refusal: `registerUser` counts again inside the create
   transaction behind a transaction-scoped advisory lock, so two concurrent
   bootstrap requests create at most one user and the loser gets the same 403
-  (`backend/src/services/auth.ts:48#"pg_advisory_xact_lock"`). The GitHub
+  (`backend/src/services/auth.ts:52#"pg_advisory_xact_lock"`). The GitHub
   callback creates users without that lock.
 - The GitHub callback sets `SameSite=Lax`, because the browser reaches the
   frontend through a cross-site redirect chain that a Strict cookie would not
@@ -121,12 +121,12 @@ login and Lax for GitHub sign-in
 (`backend/src/middleware/csrf.ts:5-7#"sign-in), this provides double protection."`).
 
 A session ends when it expires, on logout, which deletes the row and clears
-the cookie (`backend/src/routes/auth.ts:162-168#"deleteCookie(c, "`), or on a
+the cookie (`backend/src/routes/auth.ts:185-191#"deleteCookie(c, "`), or on a
 password reset, which deletes every session of that user
-(`backend/src/routes/auth.ts:261-265#"prisma.session.deleteMany({ where: { userId: reset.userId } }),"`). A signed-in user can also end every session except
+(`backend/src/routes/auth.ts:293-296#"prisma.session.deleteMany({ where: { userId: reset.userId } }),"`). A signed-in user can also end every session except
 the current one with `POST /auth/sessions/revoke-others`; `GET /auth/sessions`
 counts the unexpired ones
-(`backend/src/routes/auth.ts:276-298#"return c.json({ ok: true, revoked: count });"`).
+(`backend/src/routes/auth.ts:308-330#"return c.json({ ok: true, revoked: count });"`).
 
 The OAuth `state` cookie is separate: Lax, ten minutes
 (`backend/src/routes/oauth.ts:76-83#"maxAge: STATE_COOKIE_MAX_AGE,"`), always
@@ -147,10 +147,10 @@ frontend's `apiFetch` sends the header on every call, together with
 
 Eleven routes are limited, each per minute:
 
-- register, 5 (`backend/src/routes/auth.ts:98#"rateLimit({ max: 5, windowMs: 60_000 })"`),
-- login, 10, also per email and client address (`backend/src/routes/auth.ts:121#"keyGenerator: emailKey"`), plus a failed-password lock per email across all addresses (below),
-- forgot-password, 3, also per email and client address (`backend/src/routes/auth.ts:219#"max: 3"`),
-- reset-password, 5 (`backend/src/routes/auth.ts:245#"rateLimit({ max: 5, windowMs: 60_000 })"`),
+- register, 5 (`backend/src/routes/auth.ts:116#"rateLimit({ max: 5, windowMs: 60_000 })"`),
+- login, 10, also per email and client address (`backend/src/routes/auth.ts:140#"keyGenerator: emailKey"`), plus a failed-password lock per email across all addresses (below),
+- forgot-password, 3, also per email and client address (`backend/src/routes/auth.ts:242#"max: 3"`),
+- reset-password, 5 (`backend/src/routes/auth.ts:268#"rateLimit({ max: 5, windowMs: 60_000 })"`),
 - `PUT /api/credentials`, 10, also per signed-in user id, so an account that
   writes from many addresses is still capped
   (`backend/src/routes/credentials.ts:38#"keyGenerator: userKey"`),
@@ -195,7 +195,7 @@ can pin both keys to one fixed bucket name with the `bucket` option
 replaces the path so all its variants share one quota; every route that
 does not set it keeps the path in both keys. The
 email key is read from the cached request body and normalized to lower case
-(`backend/src/routes/auth.ts:29-32#"body.email.toLowerCase().trim()"`). A
+(`backend/src/routes/auth.ts:30-33#"body.email.toLowerCase().trim()"`). A
 breach answers 429 with `Retry-After`
 (`backend/src/middleware/rate-limit.ts:188-192#"429,"`).
 
@@ -235,12 +235,12 @@ the same 429 `rate_limited` body for every email, known or not, so the answer
 does not say whether the account exists, and a burst of parallel guesses
 cannot get more than ten checks through (the refusal caused only by the
 reservations carries `Retry-After: 1`)
-(`backend/src/routes/auth.ts:132#"429);"`). Failures are counted in the
+(`backend/src/routes/auth.ts:151#"429);"`). Failures are counted in the
 catch around `loginUser`, which unknown emails, OAuth-only accounts and wrong
 passwords all reach alike
-(`backend/src/routes/auth.ts:143#"recordLoginFailure(email);"`). A success
+(`backend/src/routes/auth.ts:166#"recordLoginFailure(email);"`). A success
 while the email is not locked, and a completed password reset
-(`backend/src/routes/auth.ts:270#"clearLoginFailures(updatedUser.email);"`),
+(`backend/src/routes/auth.ts:302#"clearLoginFailures(updatedUser.email);"`),
 forget the email; a success while it is locked does not end the lock.
 
 To keep a stranger from locking the owner out, a successful login also sets a

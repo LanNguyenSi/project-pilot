@@ -2,6 +2,7 @@ import { serve } from "@hono/node-server";
 import { app } from "./app.js";
 import { config } from "./config/index.js";
 import { prisma } from "./lib/prisma.js";
+import { closePasswordPool } from "./lib/password-pool/index.js";
 import { createShutdownHandler } from "./shutdown.js";
 
 // Below Docker's default 10s stop grace period: in-flight requests get 8s to
@@ -18,7 +19,11 @@ const server = serve({ fetch: app.fetch, port: config.PORT }, (info) => {
 
 const shutdown = createShutdownHandler({
   server,
-  cleanup: () => prisma.$disconnect(),
+  // Both cleanups are started unconditionally (Promise.all, not a sequence):
+  // a Prisma disconnect failure must not leave the password pool's workers
+  // alive, and the pool's close() waits for its workers to terminate, so the
+  // process has no bcrypt work left running when it exits.
+  cleanup: () => Promise.all([prisma.$disconnect(), closePasswordPool()]),
   deadlineMs: SHUTDOWN_DEADLINE_MS,
   drainIntervalMs: SHUTDOWN_DRAIN_INTERVAL_MS,
   scheduleDeadline: (callback, ms) => setTimeout(callback, ms),

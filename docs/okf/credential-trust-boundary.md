@@ -64,15 +64,15 @@ Only `decrypt` caches derived keys, at most 256 salts, oldest evicted first,
 and concurrent decrypts of one salt share a single derivation
 (`backend/src/lib/crypto.ts:39#"while (keyCache.size > KEY_CACHE_MAX)"`).
 The config schema requires the secret to be at least 16 characters
-(`backend/src/config/index.ts:5#"SESSION_SECRET: z.string().min(16),"`),
+(`backend/src/config/index.ts:6#"SESSION_SECRET: z.string().min(16),"`),
 and with `NODE_ENV=production` the backend also refuses to start on the
 placeholder values shipped in the example and compose templates
-(`backend/src/config/index.ts:41#"export const PLACEHOLDER_SESSION_SECRETS = ["`).
+(`backend/src/config/index.ts:56#"export const PLACEHOLDER_SESSION_SECRETS = ["`).
 
 Despite its name, the value plays no part in sessions. A session token is 32
-random bytes (`backend/src/services/auth.ts:96-97#"randomBytes(32).toString("`),
+random bytes (`backend/src/services/auth.ts:100-101#"randomBytes(32).toString("`),
 and only its SHA-256 hash is stored and looked up
-(`backend/src/services/auth.ts:100-101#"update(token)"`). See
+(`backend/src/services/auth.ts:104-105#"update(token)"`). See
 [request gating and sessions](request-gating-and-sessions.md) for the session
 model.
 
@@ -158,9 +158,9 @@ The three target hosts come from `PROJECT_FORGE_URL`, `AGENT_TASKS_URL` and
 `DEPLOY_PANEL_URL`
 (`backend/src/services/module-registration.ts:17-21#"config.DEPLOY_PANEL_URL,"`),
 which default to the public opentriologue hosts
-(`backend/src/config/index.ts:26-34#"deploy-panel.opentriologue.ai"`). With
+(`backend/src/config/index.ts:41-49#"deploy-panel.opentriologue.ai"`). With
 `NODE_ENV=production` a missing or empty URL stops startup
-(`backend/src/config/index.ts:50#"const SERVICE_URL_KEYS = ["`), so these
+(`backend/src/config/index.ts:65#"const SERVICE_URL_KEYS = ["`), so these
 public defaults never receive tokens in production. These
 variables therefore decide who receives every signing-in user's GitHub token
 with the scopes above. A module error is mapped to a status code only,

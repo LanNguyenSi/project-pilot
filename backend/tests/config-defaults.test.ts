@@ -19,7 +19,13 @@ const DEFAULTS = {
   DEPLOY_PANEL_URL: "https://deploy-panel.opentriologue.ai",
 } as const;
 
-const MANAGED_KEYS = ["PORT", "ALLOW_FIRST_PASSWORD_ACCOUNT", ...Object.keys(DEFAULTS)];
+const MANAGED_KEYS = [
+  "PORT",
+  "ALLOW_FIRST_PASSWORD_ACCOUNT",
+  "PASSWORD_HASH_WORKERS",
+  "PASSWORD_HASH_QUEUE_MAX",
+  ...Object.keys(DEFAULTS),
+];
 
 async function loadConfig(env: Record<string, string> = {}): Promise<Record<string, unknown>> {
   const saved = { ...process.env };
@@ -80,6 +86,27 @@ describe("config defaults under zod 4 default semantics", () => {
     });
     expect(config.PROJECT_FORGE_URL).toBe("https://HTTP://Example.COM:8443/Path");
     expect(config.FRONTEND_URL).toBe("http://localhost:3001");
+  });
+
+  it("PASSWORD_HASH_WORKERS defaults to the number 2 when env is absent", async () => {
+    const config = await loadConfig();
+    expect(config.PASSWORD_HASH_WORKERS).toBe(2);
+    expect(typeof config.PASSWORD_HASH_WORKERS).toBe("number");
+  });
+
+  it("PASSWORD_HASH_QUEUE_MAX defaults to the number 32 when env is absent", async () => {
+    const config = await loadConfig();
+    expect(config.PASSWORD_HASH_QUEUE_MAX).toBe(32);
+    expect(typeof config.PASSWORD_HASH_QUEUE_MAX).toBe("number");
+  });
+
+  it("explicit password pool values coerce to numbers ('1' worker, '5' queue slots)", async () => {
+    const config = await loadConfig({
+      PASSWORD_HASH_WORKERS: "1",
+      PASSWORD_HASH_QUEUE_MAX: "5",
+    });
+    expect(config.PASSWORD_HASH_WORKERS).toBe(1);
+    expect(config.PASSWORD_HASH_QUEUE_MAX).toBe(5);
   });
 
   describe("ALLOW_FIRST_PASSWORD_ACCOUNT fails closed", () => {

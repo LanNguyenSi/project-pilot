@@ -8,6 +8,7 @@ import {
   beforeAll,
 } from "vitest";
 import { readFileSync } from "node:fs";
+import { availableParallelism } from "node:os";
 import { join } from "node:path";
 import type { Config } from "../src/config/index.js";
 
@@ -273,5 +274,53 @@ describe("downstream service URL requirements", () => {
     expect(config.PROJECT_FORGE_URL).toBe(SET_URLS.PROJECT_FORGE_URL);
     expect(config.DEPLOY_PANEL_URL).toBe(SET_URLS.DEPLOY_PANEL_URL);
     expect(warnSpy.mock.calls).toHaveLength(0);
+  });
+});
+
+// Password worker pool sizing (backend/src/lib/password-pool/): every
+// validation branch of the two keys is its own case, each naming the key it
+// rejects and accepting everything else (so one bad key cannot hide another).
+describe("password pool sizing validation", () => {
+  const PARALLELISM = availableParallelism();
+
+  it("PASSWORD_HASH_WORKERS accepts 1 and the machine bound", () => {
+    expect(parseConfig(envWith({ PASSWORD_HASH_WORKERS: "1" })).PASSWORD_HASH_WORKERS).toBe(1);
+    expect(
+      parseConfig(envWith({ PASSWORD_HASH_WORKERS: String(PARALLELISM) })).PASSWORD_HASH_WORKERS,
+    ).toBe(PARALLELISM);
+  });
+
+  it.each(["0", "-1", String(PARALLELISM + 1), "abc", "2.5", ""])(
+    "PASSWORD_HASH_WORKERS %j is rejected naming the key",
+    (value) => {
+      expect(() => parseConfig(envWith({ PASSWORD_HASH_WORKERS: value }))).toThrow(
+        /PASSWORD_HASH_WORKERS/,
+      );
+    },
+  );
+
+  it("PASSWORD_HASH_QUEUE_MAX accepts 1 and 7", () => {
+    expect(parseConfig(envWith({ PASSWORD_HASH_QUEUE_MAX: "1" })).PASSWORD_HASH_QUEUE_MAX).toBe(1);
+    expect(parseConfig(envWith({ PASSWORD_HASH_QUEUE_MAX: "7" })).PASSWORD_HASH_QUEUE_MAX).toBe(7);
+  });
+
+  it.each(["0", "-1", "1.5", "abc", ""])(
+    "PASSWORD_HASH_QUEUE_MAX %j is rejected naming the key",
+    (value) => {
+      expect(() => parseConfig(envWith({ PASSWORD_HASH_QUEUE_MAX: value }))).toThrow(
+        /PASSWORD_HASH_QUEUE_MAX/,
+      );
+    },
+  );
+
+  it("an invalid PASSWORD_HASH_WORKERS does not silence an invalid PASSWORD_HASH_QUEUE_MAX", () => {
+    expect(() =>
+      parseConfig(envWith({ PASSWORD_HASH_WORKERS: "0", PASSWORD_HASH_QUEUE_MAX: "-1" })),
+    ).toThrow(/PASSWORD_HASH_WORKERS/);
+    try {
+      parseConfig(envWith({ PASSWORD_HASH_WORKERS: "0", PASSWORD_HASH_QUEUE_MAX: "-1" }));
+    } catch (error) {
+      expect(String(error)).toMatch(/PASSWORD_HASH_QUEUE_MAX/);
+    }
   });
 });

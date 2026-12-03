@@ -68,6 +68,7 @@ import {
 } from "../src/services/auth.js";
 import { auth } from "../src/routes/auth.js";
 import { requireAuth } from "../src/middleware/auth.js";
+import { PasswordPoolBusyError } from "../src/lib/password-pool/index.js";
 import { config } from "../src/config/index.js";
 
 // --- Typed mock refs ---
@@ -642,5 +643,113 @@ describe("POST /auth/reset-password", () => {
 
     // hashPassword must be called on the invalid-token path
     expect(mockHashPassword).toHaveBeenCalledWith("newpassword123");
+  });
+});
+
+// The password worker pool rejects at once when every worker is busy and the
+// bounded queue is full; the routes answer that with one identical 503.
+const BUSY_BODY = {
+  error: "auth_busy",
+  message: "Too many password checks. Please try again shortly.",
+};
+
+describe("password pool overload", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it("login: busy pool answers 503 auth_busy with Retry-After: 1, byte-identical for a known and an unknown email", async () => {
+    mockLoginUser.mockRejectedValue(new PasswordPoolBusyError());
+
+    const known = await postJson("/login", { email: "known@test.com", password: "password123" });
+    const unknown = await postJson("/login", { email: "nobody@test.com", password: "password123" });
+
+    const knownBody = await known.json();
+    const unknownBody = await unknown.json();
+    for (const res of [known, unknown]) {
+      expect(res.status).toBe(503);
+      expect(res.headers.get("Retry-After")).toBe("1");
+    }
+    expect(knownBody).toEqual(BUSY_BODY);
+    expect(unknownBody).toEqual(knownBody);
+  });
+
+  it("login: a busy rejection is not a failed password, so eleven in a row never trip the failed-login lock", async () => {
+    // The lock counts ten failures per email; if a busy rejection were
+    // counted like a wrong password, one of these eleven would answer 429.
+    mockLoginUser.mockRejectedValue(new PasswordPoolBusyError());
+    for (let i = 0; i < 11; i++) {
+      const res = await postJson("/login", { email: "locked@test.com", password: "password123" });
+      expect([res.status, (await res.json() as { error: string }).error]).toEqual([503, "auth_busy"]);
+    }
+  });
+
+  it("register: busy pool answers the same 503 body instead of 400 registration_failed", async () => {
+    mutableConfig.ALLOW_FIRST_PASSWORD_ACCOUNT = true;
+    mockPrismaUser.count.mockResolvedValue(0);
+    mockRegisterUser.mockRejectedValue(new PasswordPoolBusyError());
+
+    const res = await postJson("/register", { email: "test@test.com", password: "password123" });
+
+    expect(res.status).toBe(503);
+    expect(await res.json()).toEqual(BUSY_BODY);
+    expect(res.headers.get("Retry-After")).toBe("1");
+    expect(mockPrismaSession.create).not.toHaveBeenCalled();
+  });
+
+  it("reset-password: busy pool answers the same 503 with a valid token, and still dispatches the lookup next to the hash", async () => {
+    mockPasswordReset.findFirst.mockResolvedValue({ id: "reset1", userId: "u1" });
+    mockHashPassword.mockRejectedValue(new PasswordPoolBusyError());
+
+    const res = await postJson("/reset-password", {
+      token: "valid-token",
+      password: "newpassword123",
+    });
+
+    expect(res.status).toBe(503);
+    expect(await res.json()).toEqual(BUSY_BODY);
+    expect(res.headers.get("Retry-After")).toBe("1");
+    // The hash is dispatched together with the token lookup, so a busy pool
+    // does not turn the endpoint into a token-validity oracle.
+    expect(mockPasswordReset.findFirst).toHaveBeenCalledOnce();
+    expect(mockHashPassword).toHaveBeenCalledWith("newpassword123");
+    expect(mockTransaction).not.toHaveBeenCalled();
+    expect(mockPrismaUser.update).not.toHaveBeenCalled();
+  });
+
+  it("reset-password: busy pool answers the same 503 for an invalid token (no 400, so the answer cannot probe tokens)", async () => {
+    mockPasswordReset.findFirst.mockResolvedValue(null);
+    mockHashPassword.mockRejectedValue(new PasswordPoolBusyError());
+
+    const res = await postJson("/reset-password", {
+      token: "expired-token",
+      password: "newpassword123",
+    });
+
+    expect(res.status).toBe(503);
+    expect(await res.json()).toEqual(BUSY_BODY);
+  });
+
+  it("all three endpoints answer the one shared 503 body and header", async () => {
+    mockLoginUser.mockRejectedValue(new PasswordPoolBusyError());
+    const login = await postJson("/login", { email: "known@test.com", password: "password123" });
+
+    mutableConfig.ALLOW_FIRST_PASSWORD_ACCOUNT = true;
+    mockPrismaUser.count.mockResolvedValue(0);
+    mockRegisterUser.mockRejectedValue(new PasswordPoolBusyError());
+    const register = await postJson("/register", { email: "test@test.com", password: "password123" });
+
+    mockPasswordReset.findFirst.mockResolvedValue(null);
+    mockHashPassword.mockRejectedValue(new PasswordPoolBusyError());
+    const reset = await postJson("/reset-password", { token: "t", password: "newpassword123" });
+
+    const answers = await Promise.all(
+      [login, register, reset].map(async (res) => [res.status, res.headers.get("Retry-After"), await res.json()]),
+    );
+    for (const [status, retryAfter, body] of answers) {
+      expect(status).toBe(503);
+      expect(retryAfter).toBe("1");
+      expect(body).toEqual(BUSY_BODY);
+    }
   });
 });
