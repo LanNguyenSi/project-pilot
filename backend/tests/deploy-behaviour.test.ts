@@ -253,10 +253,20 @@ describe("make deploy runs as written", () => {
       "build --pull",
       "up -d",
       "exec -T -e HOME=/tmp backend npx prisma db push --schema=prisma/schema.prisma --skip-generate",
-      "exec -T backend wget -q --spider http://localhost:3001/api/health",
+      "exec -T backend wget -q -T 3 --spider http://localhost:3001/api/health",
     ]);
     expect(s.count("exec -T frontend")).toBe(1);
     expect(s.calls().some((l) => l.includes("AbortSignal.timeout(3000)"))).toBe(true);
+  });
+
+  it("the backend health probe bounds every attempt with wget's 3 s read timeout", () => {
+    const { r, s } = makeDeploy(TRIES, 1, {});
+    expect(r.status, `stderr=${r.stderr}`).toBe(0);
+    const probes = s.calls().filter((l) => l.includes("wget"));
+    expect(probes.length).toBeGreaterThan(0);
+    for (const p of probes) {
+      expect(p, "each backend health attempt needs a per-attempt budget").toContain("wget -q -T 3 --spider");
+    }
   });
 
   it("a frontend that never answers fails after exactly HEALTH_TRIES attempts", () => {

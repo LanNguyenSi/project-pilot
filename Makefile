@@ -62,7 +62,7 @@ deploy:
 	docker compose -f docker-compose.prod.yml up -d
 	docker compose -f docker-compose.prod.yml exec -T -e HOME=/tmp backend npx prisma db push --schema=prisma/schema.prisma --skip-generate
 	@i=0; \
-	until docker compose -f docker-compose.prod.yml exec -T backend wget -q --spider http://localhost:3001/api/health; do \
+	until docker compose -f docker-compose.prod.yml exec -T backend wget -q -T 3 --spider http://localhost:3001/api/health; do \
 		i=$$((i+1)); \
 		if [ $$i -ge $(HEALTH_TRIES) ]; then \
 			echo "deploy failed: /api/health still failing after $(HEALTH_TRIES) attempts, $(HEALTH_INTERVAL)s apart" >&2; exit 1; \
