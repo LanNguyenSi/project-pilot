@@ -229,7 +229,8 @@ jobs:
     # runtime file missing from the final stage (the generated prisma client,
     # the compiled server, the Next.js standalone server, public assets); the
     # `id` checks pin the non-root `USER node` the images are meant to run as,
-    # and the frontend check requires compiled CSS free of Tailwind directives.
+    # the frontend check requires compiled CSS free of Tailwind directives, and
+    # the backend test check requires `dist` free of compiled `*.test.js`.
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -257,6 +258,10 @@ jobs:
             for (const f of ['dist/server.js', 'prisma/schema.prisma', 'package.json']) {
               require('fs').accessSync(f);
             }"
+      - name: Backend image ships no compiled tests
+        run: |
+          found=$(docker run --rm --entrypoint find project-pilot-backend dist -name '*.test.js')
+          [ -z "$found" ] || { echo "backend image dist carries compiled test files: $found" >&2; exit 1; }
       - name: Frontend image runs as node and carries its runtime files
         run: |
           img=project-pilot-frontend
