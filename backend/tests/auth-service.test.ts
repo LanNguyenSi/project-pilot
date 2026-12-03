@@ -44,24 +44,28 @@ vi.mock("../src/config/index.js", () => ({
   hasGitHubOAuthConfigured: false,
 }));
 
-// Wrap bcrypt.compare in a call-through spy so real hashing/verification
-// behavior is preserved, while we can assert compare is NOT reached on the
-// OAuth-only (null passwordHash) login path. spyOn cannot patch this ESM
-// named export, so the module is partially mocked instead.
-vi.mock("bcryptjs", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("bcryptjs")>();
+// Wrap the password pool's compare in a call-through spy so real
+// hashing/verification behavior is preserved (through bcryptjs, which the
+// mocked pool delegates to), while we can assert compare is NOT reached on
+// the OAuth-only (null passwordHash) login path. The service imports
+// hash/compare from the pool module now, so that is the mock target; the
+// real pool (real worker threads) is never started here.
+vi.mock("../src/lib/password-pool/index.js", async () => {
+  const bcrypt = await vi.importActual<typeof import("bcryptjs")>("bcryptjs");
   return {
-    ...actual,
-    compare: vi.fn(actual.compare),
-    hash: vi.fn(async (...args: Parameters<typeof actual.hash>) => {
+    PasswordPoolBusyError: class PasswordPoolBusyError extends Error {},
+    closePasswordPool: vi.fn(async () => {}),
+    poolInternals: { workers: new Set(), queue: [] },
+    compare: vi.fn(bcrypt.compare),
+    hash: vi.fn(async (...args: Parameters<typeof bcrypt.hash>) => {
       callOrder.push("hash");
-      return actual.hash(...args);
+      return bcrypt.hash(...args);
     }),
   };
 });
 
 import { prisma } from "../src/lib/prisma.js";
-import { compare } from "bcryptjs";
+import { compare } from "../src/lib/password-pool/index.js";
 import {
   registerUser,
   loginUser,
@@ -100,6 +104,9 @@ describe("auth service", () => {
   });
 
   describe("registerUser", () => {
+    // Two real bcrypt operations (the service's hash and the verification of
+    // the stored hash below), so it carries the same generous timeout as the
+    // other real-bcrypt tests (see auth-dummy-hash.test.ts).
     it("creates a user and returns the selected fields when email is new", async () => {
       mockUser.findUnique.mockResolvedValue(null);
       const createdAt = new Date();
@@ -123,7 +130,7 @@ describe("auth service", () => {
       expect(result).toEqual(
         expect.objectContaining({ id: "u1", email: "new@test.com" }),
       );
-    });
+    }, 20_000);
 
     it("throws AuthError with code=registration_failed when email is already taken", async () => {
       mockUser.findUnique.mockResolvedValue({ id: "existing", email: "taken@test.com" });

@@ -20,17 +20,21 @@ vi.mock("../src/config/index.js", () => ({
   hasGitHubOAuthConfigured: false,
 }));
 
-vi.mock("bcryptjs", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("bcryptjs")>();
+// The service runs hash/compare on the password pool now; mock the pool with
+// call-through spies over real bcryptjs (the real pool is never started).
+vi.mock("../src/lib/password-pool/index.js", async () => {
+  const bcrypt = await vi.importActual<typeof import("bcryptjs")>("bcryptjs");
   return {
-    ...actual,
-    hash: vi.fn(actual.hash),
-    compare: vi.fn(actual.compare),
+    PasswordPoolBusyError: class PasswordPoolBusyError extends Error {},
+    closePasswordPool: vi.fn(async () => {}),
+    poolInternals: { workers: new Set(), queue: [] },
+    hash: vi.fn(bcrypt.hash),
+    compare: vi.fn(bcrypt.compare),
   };
 });
 
 import { prisma } from "../src/lib/prisma.js";
-import { compare, hash } from "bcryptjs";
+import { compare, hash } from "../src/lib/password-pool/index.js";
 import { loginUser } from "../src/services/auth.js";
 
 const mockHash = vi.mocked(hash);

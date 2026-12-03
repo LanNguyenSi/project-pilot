@@ -1,3 +1,4 @@
+import { availableParallelism } from "node:os";
 import { z } from "zod";
 
 const configSchema = z.object({
@@ -23,6 +24,20 @@ const configSchema = z.object({
     .string()
     .optional()
     .transform((value) => value?.trim().toLowerCase() === "true"),
+  // Password hashing runs on a pool of worker_threads (backend/src/lib/
+  // password-pool/). The worker count is capped at the cores the process
+  // may use; the queue is the backlog beyond that: a submit over a full
+  // queue is refused at once (503) instead of growing without bound.
+  // An empty string coerces to 0 and is refused, so an unset compose pass-
+  // through of one of these keys fails startup instead of silently disabling
+  // the bound.
+  PASSWORD_HASH_WORKERS: z.coerce
+    .number()
+    .int()
+    .min(1)
+    .max(availableParallelism())
+    .default(2),
+  PASSWORD_HASH_QUEUE_MAX: z.coerce.number().int().min(1).default(32),
   PROJECT_FORGE_URL: z
     .string()
     .default("https://project-forge.opentriologue.ai"),

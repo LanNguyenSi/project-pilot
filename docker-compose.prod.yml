@@ -80,6 +80,12 @@ services:
       # First-account bootstrap for a stack without GitHub sign-in. Closed by
       # default; set to "true" only until the first account exists.
       ALLOW_FIRST_PASSWORD_ACCOUNT: ${ALLOW_FIRST_PASSWORD_ACCOUNT:-}
+      # Password hash queue bound, with the backend default so an unset
+      # variable never becomes an empty value (an empty key is refused).
+      # PASSWORD_HASH_WORKERS is deliberately not passed: an explicit value
+      # above the host's core count fails startup, while the built-in default
+      # is capped at the available cores.
+      PASSWORD_HASH_QUEUE_MAX: ${PASSWORD_HASH_QUEUE_MAX:-32}
     labels:
       - "traefik.enable=true"
       - "traefik.http.routers.project-pilot-api.rule=Host(`project-pilot.opentriologue.ai`) && PathPrefix(`/api`)"

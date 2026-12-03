@@ -1,4 +1,8 @@
-import { hash, compare } from "bcryptjs";
+// bcrypt's hash/compare run on the password worker pool (same bcryptjs, same
+// cost, same format), so a login or registration never blocks the event loop.
+// A full pool rejects with PasswordPoolBusyError, which the routes turn into
+// a 503; the dummy compare below goes through the pool too.
+import { hash, compare } from "../lib/password-pool/index.js";
 import { randomBytes, createHash } from "node:crypto";
 import { prisma } from "../lib/prisma.js";
 

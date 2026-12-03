@@ -3,6 +3,7 @@ import type { Context, Next } from "hono";
 import { z } from "zod";
 import { setCookie, deleteCookie, getCookie } from "hono/cookie";
 import { registerUser, loginUser, generateSessionToken, hashToken, hashPassword } from "../services/auth.js";
+import { PasswordPoolBusyError } from "../lib/password-pool/index.js";
 import { zValidate } from "../lib/validate.js";
 import { prisma } from "../lib/prisma.js";
 import { config } from "../config/index.js";
@@ -84,6 +85,23 @@ function isRegistrationClosed(err: unknown): boolean {
   return typeof err === "object" && err !== null && (err as { code?: unknown }).code === "registration_closed";
 }
 
+// Every route that hashes or compares answers a full password worker pool with
+// this one 503 body, whatever account the request names: the refusal happens
+// before any password is looked at, so it says nothing about accounts and is
+// the same for unknown and known ones. It is also not a failed password, so
+// it never reaches the failed-login lock.
+function passwordPoolBusy(err: unknown): boolean {
+  return err instanceof PasswordPoolBusyError;
+}
+
+function poolBusy(c: Context) {
+  c.header("Retry-After", "1");
+  return c.json(
+    { error: "auth_busy", message: "Too many password checks. Please try again shortly." },
+    503,
+  );
+}
+
 async function requireRegistrationOpen(c: Context, next: Next) {
   if (!config.ALLOW_FIRST_PASSWORD_ACCOUNT) {
     return c.json(registrationClosed, 403);
@@ -108,6 +126,7 @@ auth.post("/register", rateLimit({ max: 5, windowMs: 60_000 }), requireRegistrat
     if (isRegistrationClosed(err)) {
       return c.json(registrationClosed, 403);
     }
+    if (passwordPoolBusy(err)) return poolBusy(c);
     return c.json({ error: "registration_failed", message: "Registration failed. Please try again or sign in." }, 400);
   }
 });
@@ -137,7 +156,11 @@ auth.post("/login", rateLimit({ max: 10, windowMs: 60_000, keyGenerator: emailKe
     let user: Awaited<ReturnType<typeof loginUser>>;
     try {
       user = await loginUser(email, password);
-    } catch {
+    } catch (err) {
+      // The pool is overloaded: same 503 for every account, no failure is
+      // counted (this was not a wrong password), and the reserved slot is
+      // released by the finally below.
+      if (passwordPoolBusy(err)) return poolBusy(c);
       // Unknown email, OAuth-only account and wrong password all land here and
       // are counted alike, so the counter carries no enumeration signal.
       recordLoginFailure(email);
@@ -247,12 +270,21 @@ auth.post("/reset-password", rateLimit({ max: 5, windowMs: 60_000 }), zValidate(
   const tokenHash = hashToken(token);
 
   // Always hash the password to prevent timing attacks that reveal token validity
-  const [reset, passwordHash] = await Promise.all([
-    prisma.passwordReset.findFirst({
-      where: { tokenHash, usedAt: null, expiresAt: { gt: new Date() } },
-    }),
-    hashPassword(password),
-  ]);
+  let reset: Awaited<ReturnType<typeof prisma.passwordReset.findFirst>>;
+  let passwordHash: string;
+  try {
+    // A busy pool answers the same 503 whatever the token is; the hash is
+    // still dispatched next to the token lookup, so the order is unchanged.
+    [reset, passwordHash] = await Promise.all([
+      prisma.passwordReset.findFirst({
+        where: { tokenHash, usedAt: null, expiresAt: { gt: new Date() } },
+      }),
+      hashPassword(password),
+    ]);
+  } catch (err) {
+    if (passwordPoolBusy(err)) return poolBusy(c);
+    throw err;
+  }
 
   if (!reset) {
     return c.json({ error: "invalid_token", message: "Invalid or expired reset link" }, 400);
