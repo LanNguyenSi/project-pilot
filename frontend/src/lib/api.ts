@@ -11,8 +11,8 @@ export class ApiError extends Error {
   body: Record<string, unknown>;
   /**
    * Seconds until a retry is allowed, from a readable `Retry-After` header
-   * (429 only). Rounded up and display-capped at 3600 s: a longer wait is
-   * reported as 3600.
+   * (429, and a 503 whose body `error` is `auth_busy`). Rounded up and
+   * display-capped at 3600 s: a longer wait is reported as 3600.
    */
   retryAfterSeconds?: number;
   constructor(message: string, status: number, body: Record<string, unknown>, retryAfterSeconds?: number) {
@@ -25,6 +25,14 @@ export class ApiError extends Error {
 }
 
 const RATE_LIMIT_FALLBACK_MESSAGE = "Too many requests, try again later.";
+/**
+ * Shown when the backend's bounded password pool refuses a sign-in, register
+ * or reset call with 503 `{ error: "auth_busy" }`. Owned by the frontend: the
+ * machine code says nothing a user can act on, and the backend's own message
+ * is not trusted here (unlike the 429 body message it is not written for the
+ * UI). The body and the status still reach callers on `ApiError`.
+ */
+const AUTH_BUSY_MESSAGE = "The server is handling too many password requests right now.";
 /** Longest wait shown to the user; a larger header value is displayed as this cap. */
 const MAX_RETRY_DISPLAY_SECONDS = 3600;
 
@@ -83,6 +91,21 @@ export async function apiFetch<T>(
       const retryAfter = parseRetryAfter(res.headers?.get("Retry-After"));
       throw new ApiError(
         retryAfter === undefined ? text : `${text} Try again in ${retryAfter} s.`,
+        res.status,
+        body,
+        retryAfter,
+      );
+    }
+    if (res.status === 503 && body.error === "auth_busy") {
+      // The password pool answers { error: "auth_busy", message: "..." } when
+      // every worker is busy and the queue is full. The code is the contract,
+      // so the text is this module's, and the wait is appended in the same
+      // form as the 429 branch when Retry-After is readable (1 s today).
+      const retryAfter = parseRetryAfter(res.headers?.get("Retry-After"));
+      throw new ApiError(
+        retryAfter === undefined
+          ? `${AUTH_BUSY_MESSAGE} Please try again in a moment.`
+          : `${AUTH_BUSY_MESSAGE} Try again in ${retryAfter} s.`,
         res.status,
         body,
         retryAfter,

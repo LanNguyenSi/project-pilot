@@ -3,7 +3,7 @@ type: invariant
 title: Request gating and session model
 description: Global CORS and security headers, CSRF registered per route prefix in app.ts, requireAuth registered per router, opaque hashed session tokens with SameSite Strict for password sign-in and Lax for GitHub sign-in, per-process rate limits on four public auth endpoints, the credential write, the forge magic-fill proxy and five expensive proxy routes keyed on the last X-Forwarded-For entry, and a CSP that only the frontend sets.
 tags: [auth, sessions, csrf, cors, rate-limit, headers, csp]
-timestamp: 2026-12-03T17:41:40Z
+timestamp: 2026-12-04T08:23:46Z
 sources:
   - backend/src/app.ts
   - backend/src/middleware/auth.ts
@@ -141,7 +141,7 @@ For any method other than GET, HEAD and OPTIONS, `csrfProtection` requires
 look at cookies, so it applies the same way to Strict and Lax sessions. The
 frontend's `apiFetch` sends the header on every call, together with
 `credentials: "include"`
-(`frontend/src/lib/api.ts:57-64#"X-Requested-With"`).
+(`frontend/src/lib/api.ts:65-72#"X-Requested-With"`).
 
 ## Rate limits
 
