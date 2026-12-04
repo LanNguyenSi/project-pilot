@@ -51,14 +51,23 @@ function chainWithDepth(depth: number) {
   return [node];
 }
 
+/** One directory root holding `childCount` file children. */
+function rootWithFiles(dirName: string, childCount: number) {
+  return {
+    name: dirName,
+    path: dirName,
+    type: "directory" as const,
+    children: Array.from({ length: childCount }, (_, i) => ({
+      name: `f${i}.txt`,
+      path: `${dirName}/f${i}.txt`,
+      type: "file" as const,
+    })),
+  };
+}
+
 /** One directory holding enough files that the tree visits exactly `nodeCount` nodes. */
 function wideTree(nodeCount: number) {
-  const children = Array.from({ length: nodeCount - 1 }, (_, i) => ({
-    name: `f${i}.txt`,
-    path: `src/f${i}.txt`,
-    type: "file" as const,
-  }));
-  return [{ name: "src", path: "src", type: "directory" as const, children }];
+  return [rootWithFiles("src", nodeCount - 1)];
 }
 
 function mockGenerate(response: unknown) {
@@ -178,6 +187,7 @@ describe("forge wizard preview shape guard: malformed file tree nodes", () => {
         },
       ],
     ],
+    ["a malformed second root after a valid first root", [leaf, { name: "b", path: "b", type: "directory", children: "x" }]],
   ];
   for (const [label, fileTree] of cases) {
     it(`${label} is refused with the banner`, async () => {
@@ -191,6 +201,15 @@ describe("forge wizard preview shape guard: malformed file tree nodes", () => {
 
   it("a tree one node past the node bound is refused without being walked", async () => {
     await expectBannerAndNoCrash(preview({ fileTree: wideTree(NODE_BOUND + 1) }));
+  });
+
+  it("two roots whose combined size is past the node bound are refused with the banner", async () => {
+    // The node budget is shared by the whole walk, not restarted per root: each
+    // of these roots is under the bound alone (2601 nodes), the two together
+    // (5202) are not, so only the shared budget can refuse them.
+    const childrenPerRoot = 2600;
+    const fileTree = [rootWithFiles("a", childrenPerRoot), rootWithFiles("b", childrenPerRoot)];
+    await expectBannerAndNoCrash(preview({ fileTree }));
   });
 });
 
