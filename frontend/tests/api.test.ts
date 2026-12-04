@@ -36,7 +36,7 @@ describe("apiFetch", () => {
           "Content-Type": "application/json",
           "X-Requested-With": "XMLHttpRequest",
         }),
-      })
+      }),
     );
   });
 
@@ -47,7 +47,10 @@ describe("apiFetch", () => {
       json: async () => ({}),
     });
 
-    await apiFetch("/x", { method: "POST", headers: { Authorization: "Bearer z" } });
+    await apiFetch("/x", {
+      method: "POST",
+      headers: { Authorization: "Bearer z" },
+    });
 
     expect(fetchMock).toHaveBeenCalledWith(
       `${BASE_URL}/x`,
@@ -58,7 +61,7 @@ describe("apiFetch", () => {
           "X-Requested-With": "XMLHttpRequest",
           Authorization: "Bearer z",
         }),
-      })
+      }),
     );
   });
 
@@ -143,11 +146,16 @@ describe("apiFetch rate limiting (429)", () => {
     vi.unstubAllGlobals();
   });
 
-  async function rejection(body: Record<string, unknown>, retryAfter?: string): Promise<ApiError> {
+  async function rejection(
+    body: Record<string, unknown>,
+    retryAfter?: string,
+  ): Promise<ApiError> {
     fetchMock.mockResolvedValueOnce({
       ok: false,
       status: 429,
-      headers: new Headers(retryAfter === undefined ? {} : { "Retry-After": retryAfter }),
+      headers: new Headers(
+        retryAfter === undefined ? {} : { "Retry-After": retryAfter },
+      ),
       json: async () => body,
     });
     try {
@@ -158,7 +166,10 @@ describe("apiFetch rate limiting (429)", () => {
     throw new Error("expected apiFetch to reject");
   }
 
-  const limiterBody = { error: "rate_limited", message: "Too many requests. Please try again later." };
+  const limiterBody = {
+    error: "rate_limited",
+    message: "Too many requests. Please try again later.",
+  };
 
   it("shows body.message, not the machine code, and keeps status and body", async () => {
     const err = await rejection(limiterBody);
@@ -169,21 +180,25 @@ describe("apiFetch rate limiting (429)", () => {
   });
 
   it("falls back to a fixed text when the body has no message", async () => {
-    expect((await rejection({ error: "rate_limited" })).message).toBe("Too many requests, try again later.");
+    expect((await rejection({ error: "rate_limited" })).message).toBe(
+      "Too many requests, try again later.",
+    );
   });
 
   it("falls back to the fixed text when the message is empty or not a string", async () => {
-    expect((await rejection({ error: "rate_limited", message: "   " })).message).toBe(
-      "Too many requests, try again later.",
-    );
-    expect((await rejection({ error: "rate_limited", message: 5 })).message).toBe(
-      "Too many requests, try again later.",
-    );
+    expect(
+      (await rejection({ error: "rate_limited", message: "   " })).message,
+    ).toBe("Too many requests, try again later.");
+    expect(
+      (await rejection({ error: "rate_limited", message: 5 })).message,
+    ).toBe("Too many requests, try again later.");
   });
 
   it("appends the wait when Retry-After is in seconds", async () => {
     const err = await rejection(limiterBody, "42");
-    expect(err.message).toBe("Too many requests. Please try again later. Try again in 42 s.");
+    expect(err.message).toBe(
+      "Too many requests. Please try again later. Try again in 42 s.",
+    );
     expect(err.retryAfterSeconds).toBe(42);
   });
 
@@ -192,7 +207,9 @@ describe("apiFetch rate limiting (429)", () => {
     vi.setSystemTime(new Date("2026-01-01T00:00:00.000Z"));
     const err = await rejection(limiterBody, "Thu, 01 Jan 2026 00:00:30 GMT");
     expect(err.retryAfterSeconds).toBe(30);
-    expect(err.message).toBe("Too many requests. Please try again later. Try again in 30 s.");
+    expect(err.message).toBe(
+      "Too many requests. Please try again later. Try again in 30 s.",
+    );
   });
 
   it("rounds an HTTP date up when the clock has a sub-second part", async () => {
@@ -205,11 +222,15 @@ describe("apiFetch rate limiting (429)", () => {
   it("accepts a fractional delay-seconds value and rounds it up", async () => {
     const err = await rejection(limiterBody, "1.2");
     expect(err.retryAfterSeconds).toBe(2);
-    expect(err.message).toBe("Too many requests. Please try again later. Try again in 2 s.");
+    expect(err.message).toBe(
+      "Too many requests. Please try again later. Try again in 2 s.",
+    );
   });
 
   it("caps a very long wait in the display", async () => {
-    expect((await rejection(limiterBody, "999999")).retryAfterSeconds).toBe(3600);
+    expect((await rejection(limiterBody, "999999")).retryAfterSeconds).toBe(
+      3600,
+    );
   });
 
   it("ignores an invalid, zero or past Retry-After", async () => {
@@ -221,7 +242,11 @@ describe("apiFetch rate limiting (429)", () => {
   });
 
   it("shows the message without a wait when the response carries no headers object", async () => {
-    fetchMock.mockResolvedValueOnce({ ok: false, status: 429, json: async () => limiterBody });
+    fetchMock.mockResolvedValueOnce({
+      ok: false,
+      status: 429,
+      json: async () => limiterBody,
+    });
     await expect(apiFetch("/x")).rejects.toMatchObject({
       message: "Too many requests. Please try again later.",
       status: 429,
@@ -235,7 +260,167 @@ describe("apiFetch rate limiting (429)", () => {
       headers: new Headers({ "Retry-After": "10" }),
       json: async () => ({ error: "down", message: "other" }),
     });
-    await expect(apiFetch("/x")).rejects.toMatchObject({ message: "down", status: 503 });
+    await expect(apiFetch("/x")).rejects.toMatchObject({
+      message: "down",
+      status: 503,
+    });
+  });
+});
+
+// The backend's bounded password pool answers 503 { error: "auth_busy" } with a
+// Retry-After of 1 when every worker is busy and the queue is full. The machine
+// code must not reach the UI, so the text is owned by api.ts and the wait is
+// appended in the same form as on a 429. One case per input combination.
+describe("apiFetch auth busy (503)", () => {
+  let fetchMock: ReturnType<typeof vi.fn>;
+
+  const BUSY_BASE =
+    "The server is handling too many password requests right now.";
+  const BUSY = `${BUSY_BASE} Please try again in a moment.`;
+  const busyBody = {
+    error: "auth_busy",
+    message: "Too many password checks. Please try again shortly.",
+  };
+
+  beforeEach(() => {
+    fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+
+  async function rejection(
+    status: number,
+    body: Record<string, unknown>,
+    retryAfter?: string,
+  ): Promise<ApiError> {
+    fetchMock.mockResolvedValueOnce({
+      ok: false,
+      status,
+      headers: new Headers(
+        retryAfter === undefined ? {} : { "Retry-After": retryAfter },
+      ),
+      json: async () => body,
+    });
+    try {
+      await apiFetch("/api/auth/login");
+    } catch (err) {
+      return err as ApiError;
+    }
+    throw new Error("expected apiFetch to reject");
+  }
+
+  it("shows the frontend text with the wait for Retry-After in seconds", async () => {
+    const err = await rejection(503, busyBody, "1");
+    expect(err.message).toBe(`${BUSY_BASE} Try again in 1 s.`);
+    expect(err.status).toBe(503);
+    expect(err.body).toEqual(busyBody);
+    expect(err.retryAfterSeconds).toBe(1);
+  });
+
+  it("shows the frontend text without a wait when the header is absent", async () => {
+    const err = await rejection(503, busyBody);
+    expect(err.message).toBe(BUSY);
+    expect(err.retryAfterSeconds).toBeUndefined();
+  });
+
+  it("never shows the machine code nor the backend message", async () => {
+    for (const err of [
+      await rejection(503, busyBody, "1"),
+      await rejection(503, busyBody),
+    ]) {
+      expect(err.message).not.toContain("auth_busy");
+      expect(err.message).not.toContain("password checks");
+    }
+  });
+
+  it("keeps the body and the status for a caller that branches on them", async () => {
+    const err = await rejection(503, { error: "auth_busy" }, "1");
+    expect(err).toBeInstanceOf(ApiError);
+    expect(err.status).toBe(503);
+    expect(err.body).toEqual({ error: "auth_busy" });
+  });
+
+  it("ignores an invalid, negative or zero Retry-After", async () => {
+    for (const value of ["abc", "-1", "0"]) {
+      const err = await rejection(503, busyBody, value);
+      expect(err.retryAfterSeconds).toBeUndefined();
+      expect(err.message).toBe(BUSY);
+    }
+  });
+
+  it("ignores a past HTTP date and uses a future one, rounded up", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-01-01T00:00:00.400Z"));
+    const past = await rejection(
+      503,
+      busyBody,
+      "Thu, 01 Jan 2026 00:00:00 GMT",
+    );
+    expect(past.retryAfterSeconds).toBeUndefined();
+    expect(past.message).toBe(BUSY);
+    const future = await rejection(
+      503,
+      busyBody,
+      "Thu, 01 Jan 2026 00:00:30 GMT",
+    );
+    expect(future.retryAfterSeconds).toBe(30);
+    expect(future.message).toBe(`${BUSY_BASE} Try again in 30 s.`);
+  });
+
+  it("caps a very long wait in the display", async () => {
+    expect((await rejection(503, busyBody, "999999")).retryAfterSeconds).toBe(
+      3600,
+    );
+  });
+
+  it("shows the text without a wait when the response carries no headers object", async () => {
+    fetchMock.mockResolvedValueOnce({
+      ok: false,
+      status: 503,
+      json: async () => busyBody,
+    });
+    await expect(apiFetch("/api/auth/login")).rejects.toMatchObject({
+      message: BUSY,
+      status: 503,
+    });
+  });
+
+  it("leaves a 503 with another error unchanged, header and all", async () => {
+    const err = await rejection(
+      503,
+      { error: "upstream_down", message: "no pool" },
+      "10",
+    );
+    expect(err.message).toBe("upstream_down");
+    expect(err.retryAfterSeconds).toBeUndefined();
+  });
+
+  it("leaves auth_busy unchanged on any status other than 503", async () => {
+    for (const status of [400, 500, 502, 504]) {
+      const err = await rejection(status, busyBody, "1");
+      expect(err.message).toBe("auth_busy");
+      expect(err.status).toBe(status);
+      expect(err.retryAfterSeconds).toBeUndefined();
+    }
+  });
+
+  it("keeps the 429 limiter text when both codes could apply", async () => {
+    const err = await rejection(
+      429,
+      {
+        error: "auth_busy",
+        message: "Too many requests. Please try again later.",
+      },
+      "42",
+    );
+    expect(err.message).toBe(
+      "Too many requests. Please try again later. Try again in 42 s.",
+    );
+    expect(err.retryAfterSeconds).toBe(42);
   });
 });
 
