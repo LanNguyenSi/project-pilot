@@ -45,24 +45,90 @@ function stepIndex(phase: Phase): number {
 }
 
 /**
+ * Nesting and size bounds for the `fileTree` walk. Both are guards against a
+ * hostile answer stalling the check rather than the render: the walk stops
+ * counting once the node budget is spent and refuses any node deeper than the
+ * depth bound, and either refusal makes the whole preview unusable. A real
+ * scaffold is far below both.
+ */
+const MAX_PREVIEW_TREE_DEPTH = 64;
+const MAX_PREVIEW_TREE_NODES = 5000;
+
+/** A rendered scalar is absent, a string or a number. A plain object (or an
+ *  array holding one) rendered as a React child throws mid-render; `null` and
+ *  booleans render as nothing but are no part of the declared shape either, so
+ *  only `undefined` counts as absent here. */
+function isRenderableScalar(value: unknown): boolean {
+  return value === undefined || typeof value === "string" || typeof value === "number";
+}
+
+/** One `tasks` element as the preview step renders it: the four badges and the
+ *  title come straight out of the element, so all four must be strings.
+ *  `summary` is not rendered today but is part of the declared shape, so it is
+ *  accepted only when absent or a string. */
+function isUsableTaskElement(value: unknown): boolean {
+  if (typeof value !== "object" || value === null) return false;
+  const task = value as Partial<Task>;
+  return (
+    typeof task.id === "string" &&
+    typeof task.title === "string" &&
+    typeof task.wave === "string" &&
+    typeof task.priority === "string" &&
+    (task.summary === undefined || typeof task.summary === "string")
+  );
+}
+
+/** One `fileTree` node, recursively. `name` and `path` are rendered (`path` is
+ *  also the React key), `type` picks the branch, and `children` is spread into
+ *  a recursive `FileTree` when truthy, so it must be an array of valid nodes
+ *  when present. `budget` is shared across the whole walk and counts down. */
+function isUsableFileTreeNode(value: unknown, depth: number, budget: { remaining: number }): boolean {
+  if (depth > MAX_PREVIEW_TREE_DEPTH || budget.remaining <= 0) return false;
+  budget.remaining -= 1;
+  if (typeof value !== "object" || value === null) return false;
+  const node = value as Partial<FileTreeNode>;
+  if (typeof node.name !== "string" || typeof node.path !== "string") return false;
+  if (node.type !== "file" && node.type !== "directory") return false;
+  if (node.children === undefined) return true;
+  if (!Array.isArray(node.children)) return false;
+  return node.children.every((child) => isUsableFileTreeNode(child, depth + 1, budget));
+}
+
+/**
  * A 200 generate response is only usable when `preview` carries the shape the
  * preview step renders. A missing or null `preview` is unusable; so is any
  * non-object, and any object whose `tasks` or `fileTree` is not an array,
  * because the preview step calls `.map` on both and a non-array would crash
  * the page mid-render, which is worse than the empty dead-end this guard
- * avoids. Only the top level is checked: a malformed element inside those
- * arrays still reaches the page's error boundary. The scalar fields (`projectName`, `architectureOverview`, the two
- * counts) render as empty text when absent, so they are not part of the
- * check. A missing `sessionId` is not checked either: Publish would then fail
+ * avoids. Every element of those arrays is checked too: a `null` task, a task
+ * whose `id`, `title`, `wave` or `priority` is not a string, a node whose
+ * `children` is not an array, or a node whose `type` is neither `"file"` nor
+ * `"directory"` would crash the same way, so the whole preview is unusable as
+ * soon as one element is malformed. The tree walk is bounded (see
+ * `MAX_PREVIEW_TREE_DEPTH`); a tree past either bound counts as unusable
+ * instead of being walked to the end. The scalar fields are checked as well:
+ * `projectName`, `architectureOverview` and the two counts must be absent, a
+ * string or a number, because an object rendered as a React child throws
+ * (absent is fine: React renders nothing, and a missing count reads as empty
+ * text). `null` is accepted nowhere: only `undefined` counts as absent.
+ * Element checks run after their array check, and a bound breach before the
+ * depth of a node is examined, so the first failure in that order decides.
+ * A missing `sessionId` is not checked either: Publish would then fail
  * with a server error, which the publish error path already surfaces on top
  * of a rendered preview page.
  */
 function isUsablePreview(value: unknown): value is Preview {
+  if (typeof value !== "object" || value === null) return false;
+  const preview = value as Partial<Preview>;
+  if (!Array.isArray(preview.tasks) || !Array.isArray(preview.fileTree)) return false;
+  if (!preview.tasks.every(isUsableTaskElement)) return false;
+  const budget = { remaining: MAX_PREVIEW_TREE_NODES };
+  if (!preview.fileTree.every((node) => isUsableFileTreeNode(node, 1, budget))) return false;
   return (
-    typeof value === "object" &&
-    value !== null &&
-    Array.isArray((value as Preview).tasks) &&
-    Array.isArray((value as Preview).fileTree)
+    isRenderableScalar(preview.projectName) &&
+    isRenderableScalar(preview.architectureOverview) &&
+    isRenderableScalar(preview.taskCount) &&
+    isRenderableScalar(preview.waveCount)
   );
 }
 
