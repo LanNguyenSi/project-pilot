@@ -1,5 +1,4 @@
-export const API_URL =
-  process.env.NEXT_PUBLIC_API_URL || "http://localhost:3001";
+export const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:3001";
 
 /**
  * Error thrown by {@link apiFetch} on a non-2xx response. Extends `Error` so
@@ -16,18 +15,12 @@ export class ApiError extends Error {
    * display-capped at 3600 s: a longer wait is reported as 3600.
    */
   retryAfterSeconds?: number;
-  constructor(
-    message: string,
-    status: number,
-    body: Record<string, unknown>,
-    retryAfterSeconds?: number,
-  ) {
+  constructor(message: string, status: number, body: Record<string, unknown>, retryAfterSeconds?: number) {
     super(message);
     this.name = "ApiError";
     this.status = status;
     this.body = body;
-    if (retryAfterSeconds !== undefined)
-      this.retryAfterSeconds = retryAfterSeconds;
+    if (retryAfterSeconds !== undefined) this.retryAfterSeconds = retryAfterSeconds;
   }
 }
 
@@ -39,8 +32,7 @@ const RATE_LIMIT_FALLBACK_MESSAGE = "Too many requests, try again later.";
  * is not trusted here (unlike the 429 body message it is not written for the
  * UI). The body and the status still reach callers on `ApiError`.
  */
-const AUTH_BUSY_MESSAGE =
-  "The server is handling too many password requests right now.";
+const AUTH_BUSY_MESSAGE = "The server is handling too many password requests right now.";
 /** Longest wait shown to the user; a larger header value is displayed as this cap. */
 const MAX_RETRY_DISPLAY_SECONDS = 3600;
 
@@ -67,7 +59,7 @@ function parseRetryAfter(value: string | null | undefined): number | undefined {
 
 export async function apiFetch<T>(
   path: string,
-  options?: RequestInit,
+  options?: RequestInit
 ): Promise<T> {
   const res = await fetch(`${API_URL}${path}`, {
     credentials: "include",
@@ -98,9 +90,7 @@ export async function apiFetch<T>(
           : RATE_LIMIT_FALLBACK_MESSAGE;
       const retryAfter = parseRetryAfter(res.headers?.get("Retry-After"));
       throw new ApiError(
-        retryAfter === undefined
-          ? text
-          : `${text} Try again in ${retryAfter} s.`,
+        retryAfter === undefined ? text : `${text} Try again in ${retryAfter} s.`,
         res.status,
         body,
         retryAfter,
@@ -121,11 +111,7 @@ export async function apiFetch<T>(
         retryAfter,
       );
     }
-    throw new ApiError(
-      body.error || body.message || `API error: ${res.status}`,
-      res.status,
-      body,
-    );
+    throw new ApiError(body.error || body.message || `API error: ${res.status}`, res.status, body);
   }
 
   return res.json();
