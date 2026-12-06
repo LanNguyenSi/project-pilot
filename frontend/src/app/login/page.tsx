@@ -127,7 +127,7 @@ export default function LoginPage() {
             />
 
             {error && (
-              <p className="text-accent-red text-sm">{error}</p>
+              <p role="alert" className="text-accent-red text-sm">{error}</p>
             )}
 
             <Button type="submit" loading={loading} className="w-full" size="lg">
