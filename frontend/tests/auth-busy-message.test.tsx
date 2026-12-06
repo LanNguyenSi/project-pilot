@@ -4,7 +4,8 @@
 // { error: "auth_busy" } and Retry-After. Both pages read err.message, so the
 // rendered text is the mapped one from api.ts: readable, with the wait when the
 // header is readable, and never the machine code. Uses the real apiFetch over a
-// stubbed fetch so the 503 mapping is part of the path.
+// stubbed fetch so the 503 mapping is part of the path, and finds the message by
+// role so the announcement itself is part of the pin.
 import "@testing-library/jest-dom/vitest";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
@@ -77,7 +78,7 @@ async function submitLogin() {
     target: { value: "any-password" },
   });
   fireEvent.click(screen.getByRole("button", { name: "Sign in" }));
-  return screen.findByText(/too many password requests right now/);
+  return screen.findByRole("alert");
 }
 
 async function submitReset() {
@@ -90,7 +91,7 @@ async function submitReset() {
     target: { value: "new-password" },
   });
   fireEvent.click(screen.getByRole("button", { name: "Reset password" }));
-  return screen.findByText(/too many password requests right now/);
+  return screen.findByRole("alert");
 }
 
 describe("login page on a busy password pool", () => {

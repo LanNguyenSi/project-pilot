@@ -113,7 +113,7 @@ function ResetPasswordForm() {
                 onChange={(e) => setConfirm(e.target.value)}
               />
 
-              {error && <p className="text-accent-red text-sm">{error}</p>}
+              {error && <p role="alert" className="text-accent-red text-sm">{error}</p>}
 
               <Button type="submit" loading={loading} className="w-full" size="lg">
                 Reset password

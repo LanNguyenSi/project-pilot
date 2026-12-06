@@ -94,7 +94,7 @@ Both values are fixed when the frontend is built (Next.js inlines `NEXT_PUBLIC_*
 
 ## Password reset
 
-The auth surface ships a forgot-password / reset-with-token flow via:
+The backend endpoints of a forgot-password / reset-with-token flow are implemented and answer as listed below. There is no mail delivery, so no page runs this flow for a user: the sign-in page and `/forgot-password` tell users to ask an administrator of the instance to reset the password, and only `/reset-password?token=<token>` is a working form.
 
 - `POST /api/auth/forgot-password` issues a reset token.
 - `POST /api/auth/reset-password` consumes the token to set a new password.
