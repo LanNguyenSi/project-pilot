@@ -34,12 +34,23 @@ function ResetPasswordForm() {
   const [confirm, setConfirm] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
+  // Bumped on every error so the alert's key changes with it: an identical
+  // repeated error (the same mismatch twice) then remounts the alert instead
+  // of leaving the same text node in place, and a screen reader announces it
+  // again. The login page needs no counter: its setError("") before the
+  // request already unmounts the alert between submits.
+  const [errorSeq, setErrorSeq] = useState(0);
   const [success, setSuccess] = useState(false);
+
+  function showError(text: string) {
+    setError(text);
+    setErrorSeq((n) => n + 1);
+  }
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     if (password !== confirm) {
-      setError("Passwords do not match");
+      showError("Passwords do not match");
       return;
     }
     setError("");
@@ -51,7 +62,7 @@ function ResetPasswordForm() {
       });
       setSuccess(true);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Reset failed");
+      showError(err instanceof Error ? err.message : "Reset failed");
     } finally {
       setLoading(false);
     }
@@ -113,7 +124,9 @@ function ResetPasswordForm() {
                 onChange={(e) => setConfirm(e.target.value)}
               />
 
-              {error && <p role="alert" className="text-accent-red text-sm">{error}</p>}
+              {error && (
+                <p key={errorSeq} role="alert" className="text-accent-red text-sm">{error}</p>
+              )}
 
               <Button type="submit" loading={loading} className="w-full" size="lg">
                 Reset password

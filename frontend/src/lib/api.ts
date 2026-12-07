@@ -35,6 +35,15 @@ const RATE_LIMIT_FALLBACK_MESSAGE = "Too many requests, try again later.";
 const AUTH_BUSY_MESSAGE = "The server is handling too many password requests right now.";
 /** Longest wait shown to the user; a larger header value is displayed as this cap. */
 const MAX_RETRY_DISPLAY_SECONDS = 3600;
+/**
+ * Shape of a machine-readable error code: lowercase alphanumeric words
+ * joined by single underscores (`invalid_credentials`, `unauthorized`).
+ * These are contracts between the backend and callers, not text for a
+ * user, so the generic error branch never shows one. A human sentence
+ * ("bad request", "Invalid or expired reset link") never matches because
+ * of its spaces, punctuation or capitals.
+ */
+const MACHINE_CODE_RE = /^[a-z0-9]+(_[a-z0-9]+)*$/;
 
 /**
  * Parse a `Retry-After` value (delay-seconds or an HTTP date) into whole
@@ -76,10 +85,13 @@ export async function apiFetch<T>(
 
   if (!res.ok) {
     const body = await res.json().catch(() => ({}));
-    // Pilot's proxy routes wrap upstream errors as { error: "..." };
-    // some backends use { message: "..." }. Fall back in that order so
-    // actionable server messages (e.g. "Connect your GitHub account")
-    // reach the UI instead of a generic "API error: 403".
+    // Some backends answer { message: "..." } and pilot's proxy routes wrap
+    // upstream errors as { error: "..." }. Prefer a non-empty message (the
+    // human text); else keep a non-empty error unless it is a machine code
+    // like `invalid_credentials`; else the status-text fallback, which keeps
+    // the status in the message for readers that match on it (dashboard's
+    // `includes("401")` redirect). Actionable server messages (e.g. "Connect
+    // your GitHub account") reach the UI instead of a generic "API error: 403".
     if (res.status === 429) {
       // The limiter answers { error: "rate_limited", message: "..." }: the
       // human text is the message, not the machine code. Retry-After is only
@@ -111,7 +123,15 @@ export async function apiFetch<T>(
         retryAfter,
       );
     }
-    throw new ApiError(body.error || body.message || `API error: ${res.status}`, res.status, body);
+    const errorText =
+      typeof body.message === "string" && body.message.trim() !== ""
+        ? body.message
+        : typeof body.error === "string" &&
+            body.error.trim() !== "" &&
+            !MACHINE_CODE_RE.test(body.error.trim())
+          ? body.error
+          : `API error: ${res.status}`;
+    throw new ApiError(errorText, res.status, body);
   }
 
   return res.json();

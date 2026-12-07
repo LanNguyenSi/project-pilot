@@ -4,6 +4,13 @@
 // network error) and no earlier data exists, the page says so instead of
 // reading the missing summary as "not configured". A later poll failure keeps
 // the last good data and says it is stale; a later success clears the notice.
+//
+// Every case here runs the page over the real `apiFetch` with a stubbed
+// `fetch`, because what the page branches on is the text `apiFetch` actually
+// produces: the requireAuth refusal carries the machine code `unauthorized`
+// and the human text in `message`, and only the real precedence decides which
+// one the page sees. A mocked `apiFetch` could not fail on that (the 401
+// redirect case used to pass against a message the page never receives).
 import "@testing-library/jest-dom/vitest";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
@@ -19,13 +26,6 @@ vi.mock("@/lib/auth-context", () => ({
   }),
 }));
 
-const apiFetch = vi.fn();
-vi.mock("@/lib/api", () => ({
-  apiFetch: (...a: unknown[]) => apiFetch(...a),
-  API_URL: "",
-  ApiError: class ApiError extends Error {},
-}));
-
 import DashboardPage from "@/app/(app)/dashboard/page";
 
 const summary = {
@@ -36,25 +36,31 @@ const summary = {
   },
 };
 
-class HttpError extends Error {
-  status = 500;
+let fetchMock: ReturnType<typeof vi.fn>;
+
+/** A fetch resolution shaped like the Response apiFetch reads (no headers:
+ *  none of these statuses are the 429 or the auth_busy 503 branch). */
+function respond(status: number, body: unknown) {
+  return { ok: status >= 200 && status < 300, status, json: async () => body };
 }
 
 beforeEach(() => {
-  apiFetch.mockReset();
   push.mockReset();
+  fetchMock = vi.fn();
+  vi.stubGlobal("fetch", fetchMock);
 });
 afterEach(() => {
   cleanup();
+  vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
 
 describe("dashboard summary load failure without earlier data", () => {
   it.each([
-    ["an HTTP 500", () => new HttpError("boom")],
-    ["a network error", () => new TypeError("Failed to fetch")],
+    ["an HTTP 500", () => respond(500, {})],
+    ["a network error", () => Promise.reject(new TypeError("Failed to fetch"))],
   ])("shows the error card and no not-configured claim on %s", async (_name, make) => {
-    apiFetch.mockRejectedValue(make());
+    fetchMock.mockImplementation(async () => (await make()));
     render(<DashboardPage />);
 
     expect(await screen.findByText("Could not load the service summary")).toBeInTheDocument();
@@ -65,15 +71,32 @@ describe("dashboard summary load failure without earlier data", () => {
     expect(push).not.toHaveBeenCalled();
   });
 
-  it("a 401 still redirects to login and shows no error card", async () => {
-    apiFetch.mockRejectedValue(new Error("API error: 401"));
+  it("a 401 with nothing readable in the body still redirects to login", async () => {
+    // No message and no usable error: apiFetch falls back to "API error: 401",
+    // and the page's existing status-text match turns that into a redirect.
+    fetchMock.mockResolvedValue(respond(401, {}));
+    render(<DashboardPage />);
+    await vi.waitFor(() => expect(push).toHaveBeenCalledWith("/login"));
+    expect(screen.queryByText("Could not load the service summary")).not.toBeInTheDocument();
+  });
+
+  it("redirects to login on the human 401 message of the requireAuth refusal", async () => {
+    // The real requireAuth answer with no session: a machine code in `error`
+    // and the human text in `message`. apiFetch shows the message and hides
+    // the code, and the page redirects on that text. Before the message took
+    // precedence the message the page saw was `unauthorized`, which matched
+    // neither "401" nor "Not authenticated", so the page showed the error
+    // card and stayed on /dashboard: both assertions below fail there.
+    fetchMock.mockResolvedValue(respond(401, { error: "unauthorized", message: "Not authenticated" }));
     render(<DashboardPage />);
     await vi.waitFor(() => expect(push).toHaveBeenCalledWith("/login"));
     expect(screen.queryByText("Could not load the service summary")).not.toBeInTheDocument();
   });
 
   it("the retry button loads again and replaces the error card with the data", async () => {
-    apiFetch.mockRejectedValueOnce(new HttpError("boom")).mockResolvedValue(summary);
+    fetchMock
+      .mockResolvedValueOnce(respond(500, {}))
+      .mockResolvedValue(respond(200, summary));
     render(<DashboardPage />);
 
     fireEvent.click(await screen.findByRole("button", { name: "Try again" }));
@@ -97,16 +120,16 @@ describe("dashboard poll failure after a successful load", () => {
       }
       return realSetInterval(cb, ms);
     }) as unknown as typeof setInterval);
-    apiFetch
-      .mockResolvedValueOnce(summary)
-      .mockRejectedValueOnce(new HttpError("boom"))
-      .mockResolvedValue(summary);
+    fetchMock
+      .mockResolvedValueOnce(respond(200, summary))
+      .mockResolvedValueOnce(respond(500, {}))
+      .mockResolvedValue(respond(200, summary));
     render(<DashboardPage />);
     expect(await screen.findByText("Open Tasks")).toBeInTheDocument();
     expect(screen.queryByText(/latest refresh failed/)).not.toBeInTheDocument();
 
     await act(async () => poll?.());
-    expect(apiFetch).toHaveBeenCalledTimes(2);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
     expect(screen.getByText(/latest refresh failed/)).toBeInTheDocument();
     expect(screen.getByText("Open Tasks")).toBeInTheDocument();
     expect(screen.getByText("7")).toBeInTheDocument();
@@ -114,7 +137,7 @@ describe("dashboard poll failure after a successful load", () => {
     expect(screen.queryByText(/Not configured/i)).not.toBeInTheDocument();
 
     await act(async () => poll?.());
-    expect(apiFetch).toHaveBeenCalledTimes(3);
+    expect(fetchMock).toHaveBeenCalledTimes(3);
     expect(screen.queryByText(/latest refresh failed/)).not.toBeInTheDocument();
     expect(screen.getByText("Open Tasks")).toBeInTheDocument();
   });

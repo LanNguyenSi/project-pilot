@@ -130,6 +130,138 @@ describe("apiFetch", () => {
   });
 });
 
+// Generic (non-429, non-auth_busy-503) error branch, one test per input
+// combination; the expectation names the winner:
+//   message (non-empty string)   wins alone and wins over any error;
+//   error (human text)           wins only when the message is absent, empty
+//                                or not a string;
+//   error (machine code)         never shown, the fallback wins instead;
+//   fallback `API error: <n>`    wins when neither field can be shown.
+describe("apiFetch error text precedence (generic branch)", () => {
+  let fetchMock: ReturnType<typeof vi.fn>;
+
+  beforeEach(() => {
+    fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  async function rejection(
+    body: Record<string, unknown>,
+    status = 401,
+  ): Promise<ApiError> {
+    fetchMock.mockResolvedValueOnce({
+      ok: false,
+      status,
+      headers: new Headers(),
+      json: async () => body,
+    });
+    try {
+      await apiFetch("/api/auth/login");
+    } catch (err) {
+      return err as ApiError;
+    }
+    throw new Error("expected apiFetch to reject");
+  }
+
+  it("message alone: shows the message", async () => {
+    const err = await rejection({ message: "Invalid email or password" });
+    expect(err.message).toBe("Invalid email or password");
+    expect(err.status).toBe(401);
+    expect(err.body).toEqual({ message: "Invalid email or password" });
+  });
+
+  it("human error alone: shows the error (unchanged from before)", async () => {
+    const err = await rejection({ error: "bad request" });
+    expect(err.message).toBe("bad request");
+    expect(err.status).toBe(401);
+  });
+
+  it("machine-code error alone: fallback, the code is never shown", async () => {
+    for (const code of ["invalid_credentials", "unauthorized"]) {
+      const err = await rejection({ error: code });
+      expect(err.message).toBe("API error: 401");
+      expect(err.status).toBe(401);
+      expect(err.body).toEqual({ error: code });
+    }
+  });
+
+  it("message and code error: the message wins", async () => {
+    const body = { error: "invalid_credentials", message: "Invalid email or password" };
+    const err = await rejection(body);
+    expect(err.message).toBe("Invalid email or password");
+    expect(err.status).toBe(401);
+    expect(err.body).toEqual(body);
+  });
+
+  it("message and human error: the message wins", async () => {
+    const body = { error: "bad request", message: "Connect your GitHub account" };
+    const err = await rejection(body);
+    expect(err.message).toBe("Connect your GitHub account");
+  });
+
+  it("neither field: fallback", async () => {
+    const err = await rejection({});
+    expect(err.message).toBe("API error: 401");
+    expect(err.status).toBe(401);
+  });
+
+  it("empty or non-string message with a human error: the error wins", async () => {
+    for (const message of ["", "   ", 42, null]) {
+      const err = await rejection({ error: "bad request", message });
+      expect(err.message).toBe("bad request");
+    }
+  });
+
+  it("empty or non-string message with a code error: fallback", async () => {
+    for (const message of ["", "   ", 42, null]) {
+      const err = await rejection({ error: "invalid_credentials", message });
+      expect(err.message).toBe("API error: 401");
+    }
+  });
+
+  it("an error that only looks machine-like is human: shown", async () => {
+    // Guards the code regex being narrow: capitals, spaces or punctuation
+    // keep the text human and visible.
+    for (const errorText of ["Bad request", "Not authorized!", "down here"]) {
+      const err = await rejection({ error: errorText });
+      expect(err.message).toBe(errorText);
+    }
+  });
+
+  // The blank-error cases are what a page would otherwise show as an empty
+  // alert: an empty or whitespace-only `error` is no text at all, so the
+  // fallback must win even though the field is a string.
+  it("empty error with no message: fallback, never a blank alert", async () => {
+    const err = await rejection({ error: "" });
+    expect(err.message).toBe("API error: 401");
+    expect(err.status).toBe(401);
+    expect(err.body).toEqual({ error: "" });
+  });
+
+  it("whitespace-only error with no message: fallback, never a blank alert", async () => {
+    const err = await rejection({ error: "   " });
+    expect(err.message).toBe("API error: 401");
+    expect(err.body).toEqual({ error: "   " });
+  });
+
+  it("empty error with an empty message: still the fallback", async () => {
+    const err = await rejection({ error: "", message: "  " });
+    expect(err.message).toBe("API error: 401");
+  });
+
+  it("non-string error with no message: fallback (an object is never shown)", async () => {
+    for (const status of [401, 502]) {
+      const err = await rejection({ error: { code: "upstream_down" } }, status);
+      expect(err.message).toBe(`API error: ${status}`);
+      expect(err.status).toBe(status);
+    }
+  });
+});
+
 describe("apiFetch rate limiting (429)", () => {
   let fetchMock: ReturnType<typeof vi.fn>;
 
@@ -228,14 +360,14 @@ describe("apiFetch rate limiting (429)", () => {
     });
   });
 
-  it("keeps body.error first for other statuses", async () => {
+  it("prefers body.message for other statuses", async () => {
     fetchMock.mockResolvedValueOnce({
       ok: false,
       status: 503,
       headers: new Headers({ "Retry-After": "10" }),
       json: async () => ({ error: "down", message: "other" }),
     });
-    await expect(apiFetch("/x")).rejects.toMatchObject({ message: "down", status: 503 });
+    await expect(apiFetch("/x")).rejects.toMatchObject({ message: "other", status: 503 });
   });
 });
 
@@ -361,20 +493,22 @@ describe("apiFetch auth busy (503)", () => {
     });
   });
 
-  it("leaves a 503 with another error unchanged, header and all", async () => {
+  // The busy branch must not fire here; the text itself then follows the
+  // generic branch's precedence (message first), not the busy branch's.
+  it("lets a 503 with another error fall through, header and all", async () => {
     const err = await rejection(
       503,
       { error: "upstream_down", message: "no pool" },
       "10",
     );
-    expect(err.message).toBe("upstream_down");
+    expect(err.message).toBe("no pool");
     expect(err.retryAfterSeconds).toBeUndefined();
   });
 
-  it("leaves auth_busy unchanged on any status other than 503", async () => {
+  it("lets auth_busy on any status other than 503 fall through", async () => {
     for (const status of [400, 500, 502, 504]) {
       const err = await rejection(status, busyBody, "1");
-      expect(err.message).toBe("auth_busy");
+      expect(err.message).toBe("Too many password checks. Please try again shortly.");
       expect(err.status).toBe(status);
       expect(err.retryAfterSeconds).toBeUndefined();
     }

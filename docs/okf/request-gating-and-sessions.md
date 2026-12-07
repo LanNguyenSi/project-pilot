@@ -3,7 +3,7 @@ type: invariant
 title: Request gating and session model
 description: Global CORS and security headers, CSRF registered per route prefix in app.ts, requireAuth registered per router, opaque hashed session tokens with SameSite Strict for password sign-in and Lax for GitHub sign-in, per-process rate limits on four public auth endpoints, the credential write, the forge magic-fill proxy and five expensive proxy routes keyed on the last X-Forwarded-For entry, and a CSP that only the frontend sets.
 tags: [auth, sessions, csrf, cors, rate-limit, headers, csp]
-timestamp: 2026-12-04T08:23:46Z
+timestamp: 2026-12-07T13:09:14Z
 sources:
   - backend/src/app.ts
   - backend/src/middleware/auth.ts
@@ -141,7 +141,7 @@ For any method other than GET, HEAD and OPTIONS, `csrfProtection` requires
 look at cookies, so it applies the same way to Strict and Lax sessions. The
 frontend's `apiFetch` sends the header on every call, together with
 `credentials: "include"`
-(`frontend/src/lib/api.ts:65-72#"X-Requested-With"`).
+(`frontend/src/lib/api.ts:74-81#"X-Requested-With"`).
 
 ## Rate limits
 
@@ -161,10 +161,10 @@ Eleven routes are limited, each per minute:
 - `POST /api/deploy/install-relay`, 3, also per signed-in user id: one call
   streams a deploy-panel relay install that runs SSH on a third-party VPS for
   up to about ten minutes
-  (`backend/src/routes/deploy.ts:300#"keyGenerator: userKey"`),
+  (`backend/src/routes/deploy.ts:340#"keyGenerator: userKey"`),
 - `POST /api/deploy/probe-vps`, 5, also per signed-in user id: each call
   holds a deploy-panel SSH probe open for up to 45 s
-  (`backend/src/routes/deploy.ts:261#"keyGenerator: userKey"`),
+  (`backend/src/routes/deploy.ts:301#"keyGenerator: userKey"`),
 - `POST /api/tasks/teams/:teamId/sync`, 3, also per signed-in user id, per
   user across teams: the route pins both keys to the fixed bucket
   `tasks:team-sync`, so the 3 per minute are shared by every team id and path

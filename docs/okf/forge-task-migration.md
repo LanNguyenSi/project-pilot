@@ -3,7 +3,7 @@ type: module
 title: Forge-to-tasks migration lifecycle
 description: How a project-forge preview's task list is snapshotted per forge session, bound to the published repo, imported into agent-tasks through the flat v1 batch path or the dependency-aware v2 path, and deleted only after a complete migration; re-runs rely on externalRef dedupe.
 tags: [forge, agent-tasks, migration, snapshot, idempotency]
-timestamp: 2026-12-02T15:11:21Z
+timestamp: 2026-12-07T13:09:14Z
 sources:
   - backend/src/routes/forge.ts
   - backend/src/services/forge-task-snapshot.ts
@@ -37,7 +37,7 @@ All three sit behind `requireAuth` and the CSRF header check (see
 [request gating and sessions](request-gating-and-sessions.md)), and every
 agent-tasks call goes through `agentTasksRequest` with the user's stored
 agent-tasks token
-(`backend/src/services/agent-tasks-client.ts:16-21#"getCredential(userId, "`).
+(`backend/src/services/agent-tasks-client.ts:50-55#"getCredential(userId, "`).
 
 ## Key files
 
