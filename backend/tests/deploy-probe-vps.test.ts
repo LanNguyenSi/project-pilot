@@ -267,13 +267,16 @@ describe("POST /deploy/probe-vps", () => {
     expect(res.headers.get("Content-Type")).not.toContain("text/event-stream");
   });
 
-  it("answers 502 with the Settings text when deploy-panel rejects the stored API key with 403", async () => {
-    mockGetCredential.mockResolvedValue("dp_revoked_token");
+  // A 403 is not a refused key: the key is accepted but this action is
+  // refused for it, so the answer keeps the 403 and forwards the upstream
+  // reason instead of blaming the key.
+  it("answers 403 with the forwarded reason when deploy-panel refuses the action for a valid key", async () => {
+    mockGetCredential.mockResolvedValue("dp_user_key");
 
     vi.stubGlobal(
       "fetch",
       vi.fn().mockResolvedValue(
-        new Response(JSON.stringify({ error: "forbidden", message: "Key revoked" }), {
+        new Response(JSON.stringify({ error: "forbidden", message: "Admin access required" }), {
           status: 403,
           headers: { "Content-Type": "application/json" },
         }),
@@ -282,9 +285,53 @@ describe("POST /deploy/probe-vps", () => {
 
     const res = await probeVps({ host: "1.2.3.4", sshPassword: "sentinel-secret-xyz" });
 
-    expect(res.status).toBe(502);
+    expect(res.status).toBe(403);
+    const body = (await res.json()) as Record<string, unknown>;
+    expect(body.error).toBe("Deploy Panel refused this action: Admin access required");
+    // The key works for other calls, so it must not be blamed.
+    expect(JSON.stringify(body)).not.toContain("rejected your API key");
+    expect(JSON.stringify(body)).not.toContain("sentinel-secret-xyz");
+  });
+
+  it("answers 403 with pilot's fallback when the refusal carries no message", async () => {
+    mockGetCredential.mockResolvedValue("dp_user_key");
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        new Response(JSON.stringify({ error: "forbidden" }), {
+          status: 403,
+          headers: { "Content-Type": "application/json" },
+        }),
+      ),
+    );
+
+    const res = await probeVps({ host: "1.2.3.4", sshPassword: "sentinel-secret-xyz" });
+
+    expect(res.status).toBe(403);
+    const body = (await res.json()) as Record<string, unknown>;
+    expect(body.error).toBe("Deploy Panel refused this action for your API key.");
+    expect(JSON.stringify(body)).not.toContain("forbidden");
+  });
+
+  it("answers 403 with pilot's fallback when the refusal message is not a string", async () => {
+    mockGetCredential.mockResolvedValue("dp_user_key");
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        new Response(JSON.stringify({ error: "forbidden", message: 42 }), {
+          status: 403,
+          headers: { "Content-Type": "application/json" },
+        }),
+      ),
+    );
+
+    const res = await probeVps({ host: "1.2.3.4", sshPassword: "sentinel-secret-xyz" });
+
+    expect(res.status).toBe(403);
     expect(((await res.json()) as { error: string }).error).toBe(
-      "Deploy Panel rejected your API key. Check the Deploy Panel API key in Settings.",
+      "Deploy Panel refused this action for your API key.",
     );
   });
 });

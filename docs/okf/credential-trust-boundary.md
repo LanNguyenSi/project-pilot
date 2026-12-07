@@ -106,15 +106,15 @@ and its callers call it before their own `try` blocks:
   answering 200 and the dashboard shows "Credential unreadable" for that
   service instead of failing with 409;
 - `agentTasksRequest`, used by the `/api/tasks` proxy and the forge task
-  migration (`backend/src/services/agent-tasks-client.ts:32-37#"getCredential(userId, "`),
+  migration (`backend/src/services/agent-tasks-client.ts:50-55#"getCredential(userId, "`),
 - `forgeRequest` in the forge proxy
   (`backend/src/routes/forge.ts:28-29#"getCredential(userId, "`),
 - `deployRequest` in the deploy proxy
-  (`backend/src/routes/deploy.ts:104-105#"getCredential(userId, "`),
+  (`backend/src/routes/deploy.ts:121-122#"getCredential(userId, "`),
 - the `probe-vps` and `install-relay` handlers of the deploy proxy, which call
   it directly before forwarding
-  (`backend/src/routes/deploy.ts:286#"getCredential(userId, "`,
-  `backend/src/routes/deploy.ts:325#"getCredential(userId, "`).
+  (`backend/src/routes/deploy.ts:307#"getCredential(userId, "`,
+  `backend/src/routes/deploy.ts:346#"getCredential(userId, "`).
 
 Every other caller lets the error reach `app.onError`, which answers 409 with
 code `credential_unreadable` and the message "Re-enter it in /settings"

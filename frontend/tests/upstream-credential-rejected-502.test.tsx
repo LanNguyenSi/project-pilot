@@ -11,6 +11,11 @@
 //   - upstream credential refused (502)  → banner with the Settings text, no redirect
 //   - pilot's own session refused (401)  → redirect to /login (the reader works)
 //
+// An upstream 403 is a different refusal (a valid token that may not do this
+// action), so the proxy keeps the 403 and answers the service's reason, e.g.
+// "Agent Tasks refused this action: Agents cannot trigger sync". It carries
+// no "401" either, so it must show as text and never redirect.
+//
 // Rendered over the real apiFetch with a stubbed fetch, because the pages
 // branch on the text apiFetch produces: an error text carrying "401" would
 // redirect, so the mapping is only safe together with the text that replaces it.
@@ -86,6 +91,23 @@ describe("/tasks with a refused agent-tasks token", () => {
 
     expect(await screen.findByText(AGENT_TASKS_REJECTED)).toBeInTheDocument();
     expect(screen.getByRole("alert")).toHaveTextContent(AGENT_TASKS_REJECTED);
+    expect(push).not.toHaveBeenCalled();
+  });
+
+  it("shows an action refusal (403) as the service's reason and never redirects to /login", async () => {
+    stubFetch(403, refusedTasks, () => ({
+      error: "Agent Tasks refused this action: Agents cannot trigger sync",
+    }));
+    render(
+      <ToastProvider>
+        <TasksPage />
+      </ToastProvider>,
+    );
+
+    expect(await screen.findByText("Agent Tasks refused this action: Agents cannot trigger sync")).toBeInTheDocument();
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "Agent Tasks refused this action: Agents cannot trigger sync",
+    );
     expect(push).not.toHaveBeenCalled();
   });
 

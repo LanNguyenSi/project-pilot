@@ -9,19 +9,37 @@ export type AgentTasksResult<T> =
 const TASKS_URL = config.AGENT_TASKS_URL;
 
 /**
- * Shown when agent-tasks answers 401 or 403 to a proxied call, i.e. it refused
- * the user's stored token (expired or revoked). Same pattern as `forge.ts`'s
- * `FORGE_KEY_REJECTED_MESSAGE`: the refusal is about that token, never about
- * the pilot session, so the status is rewritten to 502 and the text names the
- * service and Settings. Passing a 401 through would read as "you are signed
- * out" to the pages that redirect on a 401.
+ * Shown when agent-tasks answers 401 to a proxied call, i.e. it refused the
+ * user's stored token outright (expired or revoked). Same pattern as
+ * `forge.ts`'s `FORGE_KEY_REJECTED_MESSAGE`: the refusal is about that token,
+ * never about the pilot session, so the status is rewritten to 502 and the
+ * text names the service and Settings. Passing a 401 through would read as
+ * "you are signed out" to the pages that redirect on a 401.
  */
 const AGENT_TASKS_KEY_REJECTED_MESSAGE =
   "Agent Tasks rejected your token. Check the Agent Tasks token in Settings.";
 
-/** See `AGENT_TASKS_KEY_REJECTED_MESSAGE`. */
-function isCredentialRejected(status: number): boolean {
-  return status === 401 || status === 403;
+/**
+ * Fallback for an upstream 403, which is a different refusal from a 401: the
+ * token itself is accepted, but agent-tasks would not let it do this action
+ * (an agent token may not create projects or trigger a GitHub sync). Saying
+ * "rejected your token" here would contradict the list that loaded with the
+ * same token seconds earlier, so the answer keeps the 403 (safe to pass
+ * through: every frontend reader matches only "401") and names the service.
+ * When the upstream body carries a human message it is forwarded verbatim,
+ * because it is the actionable part ("Agents cannot trigger sync").
+ */
+const AGENT_TASKS_ACTION_REFUSED_MESSAGE =
+  "Agent Tasks refused this action for your token.";
+
+/** The token itself was refused (expired or revoked). See the constants. */
+function isTokenRejected(status: number): boolean {
+  return status === 401;
+}
+
+/** The token was accepted but this action was refused for it. */
+function isActionRefused(status: number): boolean {
+  return status === 403;
 }
 
 /**
@@ -54,8 +72,16 @@ export async function agentTasksRequest<T>(
 
     const body = (await res.json()) as T;
     if (!res.ok) {
-      if (isCredentialRejected(res.status)) {
+      if (isTokenRejected(res.status)) {
         return { ok: false, error: AGENT_TASKS_KEY_REJECTED_MESSAGE, status: 502 };
+      }
+      if (isActionRefused(res.status)) {
+        const reason = typeof (body as any).message === "string" ? (body as any).message.trim() : "";
+        return {
+          ok: false,
+          error: reason ? `Agent Tasks refused this action: ${reason}` : AGENT_TASKS_ACTION_REFUSED_MESSAGE,
+          status: 403,
+        };
       }
       return {
         ok: false,
