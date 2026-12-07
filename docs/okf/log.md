@@ -2,6 +2,7 @@
 
 <!-- Add new entries at the top, newest first. -->
 
+- 2026-12-07T12:26:29Z, Re-verified after apiFetch's generic error branch started preferring the human `message` over a machine-code `error`: the X-Requested-With header claim is unchanged, its citation was re-pointed by line.
 - 2026-12-04T08:23:46Z, Re-pointed the apiFetch headers citation after the formatting revert; claim unchanged.
 - 2026-12-04T08:19:01Z, Re-verified after the auth_busy message mapping in apiFetch: the X-Requested-With and credentials claim still holds at its re-pointed range; no claim changed.
 - 2026-12-03T17:41:40Z, credential-trust-boundary and request-gating-and-sessions re-verified
