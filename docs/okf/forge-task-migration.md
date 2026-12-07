@@ -37,7 +37,7 @@ All three sit behind `requireAuth` and the CSRF header check (see
 [request gating and sessions](request-gating-and-sessions.md)), and every
 agent-tasks call goes through `agentTasksRequest` with the user's stored
 agent-tasks token
-(`backend/src/services/agent-tasks-client.ts:16-21#"getCredential(userId, "`).
+(`backend/src/services/agent-tasks-client.ts:32-37#"getCredential(userId, "`).
 
 ## Key files
 

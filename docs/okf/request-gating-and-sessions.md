@@ -161,10 +161,10 @@ Eleven routes are limited, each per minute:
 - `POST /api/deploy/install-relay`, 3, also per signed-in user id: one call
   streams a deploy-panel relay install that runs SSH on a third-party VPS for
   up to about ten minutes
-  (`backend/src/routes/deploy.ts:300#"keyGenerator: userKey"`),
+  (`backend/src/routes/deploy.ts:319#"keyGenerator: userKey"`),
 - `POST /api/deploy/probe-vps`, 5, also per signed-in user id: each call
   holds a deploy-panel SSH probe open for up to 45 s
-  (`backend/src/routes/deploy.ts:261#"keyGenerator: userKey"`),
+  (`backend/src/routes/deploy.ts:280#"keyGenerator: userKey"`),
 - `POST /api/tasks/teams/:teamId/sync`, 3, also per signed-in user id, per
   user across teams: the route pins both keys to the fixed bucket
   `tasks:team-sync`, so the 3 per minute are shared by every team id and path
