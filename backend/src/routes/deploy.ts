@@ -103,7 +103,7 @@ const DEPLOY_PANEL_KEY_REJECTED_MESSAGE =
  * loaded with the same key seconds earlier, so the answer keeps the 403 (safe
  * to pass through: every frontend reader matches only "401") and names the
  * service. When the upstream body carries a human message it is forwarded
- * verbatim, because it is the actionable part ("Admin access required").
+ * trimmed, because it is the actionable part ("Admin access required").
  */
 const DEPLOY_PANEL_ACTION_REFUSED_MESSAGE =
   "Deploy Panel refused this action for your API key.";

@@ -26,7 +26,7 @@ const AGENT_TASKS_KEY_REJECTED_MESSAGE =
  * "rejected your token" here would contradict the list that loaded with the
  * same token seconds earlier, so the answer keeps the 403 (safe to pass
  * through: every frontend reader matches only "401") and names the service.
- * When the upstream body carries a human message it is forwarded verbatim,
+ * When the upstream body carries a human message it is forwarded trimmed,
  * because it is the actionable part ("Agents cannot trigger sync").
  */
 const AGENT_TASKS_ACTION_REFUSED_MESSAGE =

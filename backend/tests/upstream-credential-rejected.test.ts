@@ -246,6 +246,29 @@ describe("deploy proxy: a refused API key answers 502, a refused action answers 
     expect(JSON.stringify(body)).not.toContain("forbidden");
   });
 
+  it.each([
+    ["an empty-string message", ""],
+    ["a whitespace-only message", "   \t "],
+  ])("a 403 with %s answers pilot's fallback", async (_label, message) => {
+    stubUpstream(403, { error: "forbidden", message });
+
+    const res = await deploy.request("/servers");
+    const body = (await res.json()) as Record<string, unknown>;
+
+    expect(res.status).toBe(403);
+    expect(body.error).toBe("Deploy Panel refused this action for your API key.");
+  });
+
+  it("a 403 with a padded message forwards it trimmed", async () => {
+    stubUpstream(403, { error: "forbidden", message: "  Admin access required  " });
+
+    const res = await deploy.request("/servers");
+    const body = (await res.json()) as Record<string, unknown>;
+
+    expect(res.status).toBe(403);
+    expect(body.error).toBe("Deploy Panel refused this action: Admin access required");
+  });
+
   it("a non-credential upstream failure keeps its status and its own text", async () => {
     stubUpstream(503, { error: "Deploy panel is under maintenance" });
 
