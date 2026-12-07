@@ -85,6 +85,22 @@ deploy.use("*", requireAuth);
 
 const DEPLOY_URL = config.DEPLOY_PANEL_URL;
 
+/**
+ * Shown when deploy-panel answers 401 or 403 to a proxied call, i.e. it
+ * refused the user's stored API key (revoked or expired). Same pattern as
+ * `FORGE_KEY_REJECTED_MESSAGE` in forge.ts: the refusal is about that key,
+ * never about the pilot session, so the status is rewritten to 502 and the
+ * text names the service and Settings. Passing a 401 through would read as
+ * "you are signed out" to the pages that redirect on a 401.
+ */
+const DEPLOY_PANEL_KEY_REJECTED_MESSAGE =
+  "Deploy Panel rejected your API key. Check the Deploy Panel API key in Settings.";
+
+/** See `DEPLOY_PANEL_KEY_REJECTED_MESSAGE`. */
+function isCredentialRejected(status: number): boolean {
+  return status === 401 || status === 403;
+}
+
 async function deployRequest<T>(userId: string, path: string, options?: RequestInit & { timeoutMs?: number }): Promise<{ ok: true; data: T } | { ok: false; error: string; status: number }> {
   const token = await getCredential(userId, "deploy-panel");
   if (!token) {
@@ -106,6 +122,9 @@ async function deployRequest<T>(userId: string, path: string, options?: RequestI
 
     const body = await res.json() as T;
     if (!res.ok) {
+      if (isCredentialRejected(res.status)) {
+        return { ok: false, error: DEPLOY_PANEL_KEY_REJECTED_MESSAGE, status: 502 };
+      }
       return { ok: false, error: (body as any).error || (body as any).message || `API error: ${res.status}`, status: res.status };
     }
     return { ok: true, data: body };

@@ -231,6 +231,35 @@ describe("apiFetch error text precedence (generic branch)", () => {
       expect(err.message).toBe(errorText);
     }
   });
+
+  // The blank-error cases are what a page would otherwise show as an empty
+  // alert: an empty or whitespace-only `error` is no text at all, so the
+  // fallback must win even though the field is a string.
+  it("empty error with no message: fallback, never a blank alert", async () => {
+    const err = await rejection({ error: "" });
+    expect(err.message).toBe("API error: 401");
+    expect(err.status).toBe(401);
+    expect(err.body).toEqual({ error: "" });
+  });
+
+  it("whitespace-only error with no message: fallback, never a blank alert", async () => {
+    const err = await rejection({ error: "   " });
+    expect(err.message).toBe("API error: 401");
+    expect(err.body).toEqual({ error: "   " });
+  });
+
+  it("empty error with an empty message: still the fallback", async () => {
+    const err = await rejection({ error: "", message: "  " });
+    expect(err.message).toBe("API error: 401");
+  });
+
+  it("non-string error with no message: fallback (an object is never shown)", async () => {
+    for (const status of [401, 502]) {
+      const err = await rejection({ error: { code: "upstream_down" } }, status);
+      expect(err.message).toBe(`API error: ${status}`);
+      expect(err.status).toBe(status);
+    }
+  });
 });
 
 describe("apiFetch rate limiting (429)", () => {

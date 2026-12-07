@@ -39,3 +39,46 @@ describe("agentTasksRequest — upstream timeout handling", () => {
     expect(result).toEqual({ ok: false, error: "Agent Tasks unreachable", status: 502 });
   });
 });
+
+// A refused token is the user's to fix in Settings, not a pilot session
+// failure: the upstream 401/403 becomes a 502 carrying pilot's own text, so no
+// caller can read it as "you are signed out". Every other status is passed
+// through with the upstream text and status untouched.
+describe("agentTasksRequest - upstream credential rejected", () => {
+  let fetchSpy: ReturnType<typeof vi.spyOn>;
+
+  const REFUSAL = { error: "unauthorized", message: "Invalid or expired token" };
+  const REJECTED = "Agent Tasks rejected your token. Check the Agent Tasks token in Settings.";
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+  afterEach(() => {
+    fetchSpy?.mockRestore();
+  });
+
+  function upstream(status: number, body: unknown) {
+    fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+      new Response(JSON.stringify(body), {
+        status,
+        headers: { "Content-Type": "application/json" },
+      }),
+    );
+  }
+
+  it.each([401, 403])("maps an upstream %d to {ok:false, status:502, error: the Settings text}", async (status) => {
+    upstream(status, REFUSAL);
+
+    const result = await agentTasksRequest("user-1", "/api/projects/available");
+
+    expect(result).toEqual({ ok: false, error: REJECTED, status: 502 });
+  });
+
+  it("keeps the status and the upstream text for any other status", async () => {
+    upstream(404, { error: "Project not found" });
+
+    const result = await agentTasksRequest("user-1", "/api/projects/available");
+
+    expect(result).toEqual({ ok: false, error: "Project not found", status: 404 });
+  });
+});
