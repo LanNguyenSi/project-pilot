@@ -3,8 +3,9 @@
 // A failed sign-in or reset has to be announced, not only painted: both pages
 // render their error paragraph inside an element with role="alert", so a screen
 // reader speaks it. Uses the real apiFetch over a stubbed fetch, so the alert
-// holds exactly the text `api.ts` maps for that answer: a 401 and a 400 keep
-// `body.error` ahead of `body.message`, so those two render their machine code,
+// holds exactly the text `api.ts` maps for that answer: a 401 and a 400 carry
+// a machine `error` code and a human `message`, and the message wins, so
+// those two announce the human text,
 // while the readable `auth_busy` text is pinned in auth-busy-message.test.tsx
 // (found by role there too). With no error neither page renders anything with
 // role alert, so there is nothing to announce and no empty live region either.
@@ -85,13 +86,14 @@ async function submitReset() {
 }
 
 describe("login page announces a failed sign-in", () => {
-  it("renders the 401 answer inside the single element with role alert", async () => {
+  it("renders the human 401 message, never the machine code, inside the single role alert", async () => {
     stubAnswers(401, {
       error: "invalid_credentials",
       message: "Invalid email or password",
     });
     const alert = await submitLogin();
-    expect(alert).toHaveTextContent("invalid_credentials");
+    expect(alert).toHaveTextContent("Invalid email or password");
+    expect(alert).not.toHaveTextContent("invalid_credentials");
     expect(screen.getAllByRole("alert")).toHaveLength(1);
     expect(push).not.toHaveBeenCalled();
   });
@@ -113,13 +115,14 @@ describe("login page announces a failed sign-in", () => {
 });
 
 describe("reset-password page announces a failed reset", () => {
-  it("renders the 400 answer inside the single element with role alert", async () => {
+  it("renders the human 400 message, never the machine code, inside the single role alert", async () => {
     stubAnswers(400, {
       error: "invalid_token",
       message: "Invalid or expired reset link",
     });
     const alert = await submitReset();
-    expect(alert).toHaveTextContent("invalid_token");
+    expect(alert).toHaveTextContent("Invalid or expired reset link");
+    expect(alert).not.toHaveTextContent("invalid_token");
     expect(screen.getAllByRole("alert")).toHaveLength(1);
   });
 

@@ -72,6 +72,17 @@ describe("dashboard summary load failure without earlier data", () => {
     expect(screen.queryByText("Could not load the service summary")).not.toBeInTheDocument();
   });
 
+  it("redirects to login on the human 401 message of the requireAuth refusal", async () => {
+    // apiFetch now prefers body.message, so a 401 without a session shows
+    // the backend's "Not authenticated" instead of the "unauthorized" code,
+    // and the page's existing message check turns that into a redirect
+    // (it did not redirect before, when the code was the message).
+    apiFetch.mockRejectedValue(new Error("Not authenticated"));
+    render(<DashboardPage />);
+    await vi.waitFor(() => expect(push).toHaveBeenCalledWith("/login"));
+    expect(screen.queryByText("Could not load the service summary")).not.toBeInTheDocument();
+  });
+
   it("the retry button loads again and replaces the error card with the data", async () => {
     apiFetch.mockRejectedValueOnce(new HttpError("boom")).mockResolvedValue(summary);
     render(<DashboardPage />);
