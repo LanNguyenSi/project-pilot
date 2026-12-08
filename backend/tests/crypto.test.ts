@@ -109,28 +109,43 @@ describe("crypto (AES-256-GCM)", () => {
   });
 
   describe("auth-tag tamper rejection (GCM integrity)", () => {
-    it("throws when the auth tag segment is tampered", async () => {
+    // No test here matches the error message: the GCM failure text comes from
+    // OpenSSL and its wording changes across versions (Node 22 and Node 26
+    // already differ), so an assertion on it would break on a runtime upgrade.
+    // Instead each test proves three things without any message text: the
+    // untampered value decrypts (so the fixture and key are fine), the
+    // tampered value makes decrypt throw (a capture, so a non-throwing
+    // decrypt yields err = null and fails the instanceof assert), and the
+    // rejection is not decrypt's own malformed-input guard, the only throw
+    // before the GCM final (the scrypt mock is never armed in these tests).
+    it("rejects when the auth tag segment is tampered", async () => {
       const enc = await encrypt("secret data");
+      // Control: the untampered value decrypts, so the failure below can
+      // only come from the one byte flipped next.
+      expect(await decrypt(enc)).toBe("secret data");
       const parts = enc.split(":");
       // Flip the last byte of the auth tag — any 1-bit change invalidates GCM.
       const tag = parts[2]!;
       const lastByte = tag.slice(-2);
       parts[2] = tag.slice(0, -2) + (lastByte === "ff" ? "00" : "ff");
-      // Specifically a GCM integrity failure, not any incidental throw (the
-      // message is "unable to authenticate data" or, on newer OpenSSL, "bad decrypt").
-      await expect(decrypt(parts.join(":"))).rejects.toThrow(/authenticate|bad decrypt/i);
+      const err = await decrypt(parts.join(":")).then(() => null, (e: unknown) => e);
+      expect(err).toBeInstanceOf(Error);
+      // Well-formed 4-part hex input, so the only pre-cipher guard cannot be
+      // the source: the rejection is the GCM integrity failure itself.
+      expect((err as Error).message).not.toBe("Invalid encrypted format");
     });
 
-    it("throws when the ciphertext segment is tampered", async () => {
+    it("rejects when the ciphertext segment is tampered", async () => {
       // Use a non-empty plaintext so the ciphertext segment is non-empty.
       const enc = await encrypt("secret data that is long enough");
+      expect(await decrypt(enc)).toBe("secret data that is long enough");
       const parts = enc.split(":");
       const ct = parts[3]!;
       const lastByte = ct.slice(-2);
       parts[3] = ct.slice(0, -2) + (lastByte === "ff" ? "00" : "ff");
-      // Specifically a GCM integrity failure, not any incidental throw (the
-      // message is "unable to authenticate data" or, on newer OpenSSL, "bad decrypt").
-      await expect(decrypt(parts.join(":"))).rejects.toThrow(/authenticate|bad decrypt/i);
+      const err = await decrypt(parts.join(":")).then(() => null, (e: unknown) => e);
+      expect(err).toBeInstanceOf(Error);
+      expect((err as Error).message).not.toBe("Invalid encrypted format");
     });
   });
 
