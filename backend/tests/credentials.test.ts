@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 
 /**
  * MUTATION COVERAGE — three guards under test:
@@ -53,6 +53,7 @@ vi.mock("../src/middleware/auth.js", () => ({
   }),
 }));
 
+import { config } from "../src/config/index.js";
 import { prisma } from "../src/lib/prisma.js";
 import { requireAuth } from "../src/middleware/auth.js";
 import { credentials } from "../src/routes/credentials.js";
@@ -223,6 +224,39 @@ describe("services/credentials — getCredential (decrypt round-trip)", () => {
   it("throws CredentialUnreadableError for a malformed stored value", async () => {
     mockSC.findUnique.mockResolvedValue({ token: "not-encrypted" });
     await expect(getCredential("user-a", "agent-tasks")).rejects.toThrow(/Re-enter it in \/settings/);
+  });
+
+  describe("with CREDENTIAL_KEY set", () => {
+    const KEY = "a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90";
+    const settings = config as unknown as Record<string, string | undefined>;
+    beforeEach(() => {
+      settings.CREDENTIAL_KEY = KEY;
+    });
+    afterEach(() => {
+      settings.CREDENTIAL_KEY = undefined;
+    });
+
+    it("stores a v2 value that getCredential reads back, next to an old-format row", async () => {
+      mockSC.upsert.mockResolvedValue({ id: "c1", service: "agent-tasks", label: null, updatedAt: new Date() });
+      await upsertCredential("user-a", "agent-tasks", "new-token");
+      const stored = (mockSC.upsert.mock.calls[0][0] as { create: { token: string } }).create.token;
+      expect(stored.split(":")[0]).toBe("v2");
+      expect(stored).not.toContain("new-token");
+      mockSC.findUnique.mockResolvedValue({ token: stored });
+      expect(await getCredential("user-a", "agent-tasks")).toBe("new-token");
+
+      settings.CREDENTIAL_KEY = undefined;
+      const { encrypt } = await import("../src/lib/crypto.js");
+      const legacy = await encrypt("old-token");
+      settings.CREDENTIAL_KEY = KEY;
+      mockSC.findUnique.mockResolvedValue({ token: legacy });
+      expect(await getCredential("user-a", "agent-tasks")).toBe("old-token");
+    });
+
+    it("throws CredentialUnreadableError when the stored value names a key that is not configured", async () => {
+      mockSC.findUnique.mockResolvedValue({ token: "v2:0000000000000000:" + "00".repeat(12) + ":" + "00".repeat(16) + ":00" });
+      await expect(getCredential("user-a", "agent-tasks")).rejects.toBeInstanceOf(CredentialUnreadableError);
+    });
   });
 
   it("returns null when no credential exists for the userId+service", async () => {

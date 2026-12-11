@@ -1,9 +1,16 @@
 import { availableParallelism } from "node:os";
 import { z } from "zod";
+import { buildKeyring, CredentialKeyError, type CredentialKeyring } from "../lib/credential-keys.js";
 
 const configSchema = z.object({
   DATABASE_URL: z.string(),
   SESSION_SECRET: z.string().min(16),
+  // Optional own key for stored service credentials (32 random bytes, base64
+  // or hex). Unset or empty means credentials stay under SESSION_SECRET in the
+  // legacy format. CREDENTIAL_KEYS_OLD lists earlier keys, separated by commas
+  // or whitespace; they only decrypt. Both are validated in parseConfig.
+  CREDENTIAL_KEY: z.string().optional(),
+  CREDENTIAL_KEYS_OLD: z.string().optional(),
   PORT: z.coerce.number().default(3001),
   CORS_ORIGINS: z.string().default("http://localhost:3000"),
   FRONTEND_URL: z.string().default("http://localhost:3000"),
@@ -112,6 +119,31 @@ export function parseConfig(env: NodeJS.ProcessEnv): Config {
     } else {
       console.warn(
         `SESSION_SECRET "${data.SESSION_SECRET}" is a known placeholder value; acceptable only outside production`,
+      );
+    }
+  }
+
+  // A key problem names the variable and the entry, never a value.
+  let keyring: CredentialKeyring | null = null;
+  try {
+    keyring = buildKeyring(data.CREDENTIAL_KEY, data.CREDENTIAL_KEYS_OLD);
+  } catch (error) {
+    if (!(error instanceof CredentialKeyError)) throw error;
+    errors.push(error.message);
+  }
+  if (keyring && [...keyring.byId.values()].some((key) => key.placeholder)) {
+    const sources = [
+      ...new Set(
+        [...keyring.byId.values()].filter((key) => key.placeholder).map((key) => key.source),
+      ),
+    ].join(", ");
+    if (isProduction) {
+      errors.push(
+        `${sources} is set to a placeholder key (every byte the same); set 32 random bytes before running in production`,
+      );
+    } else {
+      console.warn(
+        `${sources} is a placeholder key (every byte the same); acceptable only outside production`,
       );
     }
   }
