@@ -53,6 +53,8 @@ Project and claimable-task counts come from agent-tasks; server, online-server, 
 - `GET    /api/forge/ai-assist/capabilities` AI magic-fill availability (provider, model, features; `reason` when pilot cannot use forge: `no_credential`, `credential_rejected`, `credential_unreadable`, `unavailable`; a disabled answer reported by forge itself is passed through without `reason`), via the user's forge key
 - `POST   /api/forge/ai-assist/magic-fill` AI-assisted project form fill from a prompt, via the user's forge key (`/api/v1/ai-assist`)
 
+Errors: a `401` from project-forge (the stored key was refused) never reaches the client as a `401`, which means a lost pilot session: every forge route above except `capabilities` answers `502` with `Project Forge rejected your API key. Check the Project Forge key in Settings.` (`capabilities` answers a degraded 200 with `reason: credential_rejected`). A `403` from project-forge keeps its status and the service's text. `POST /api/deploy/install-relay` follows the same rule for deploy-panel (`502`, or the upstream `403` kept).
+
 ## Tasks proxy (agent-tasks)
 
 - `GET  /api/tasks/projects` list projects

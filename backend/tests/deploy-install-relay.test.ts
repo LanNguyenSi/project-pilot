@@ -235,34 +235,40 @@ describe("POST /deploy/install-relay", () => {
 
   // --- Upstream non-ok ----------------------------------------------------
 
-  it("returns a JSON error (not a stream) when deploy-panel rejects with 401", async () => {
-    mockGetCredential.mockResolvedValue("dp_bad_token");
+  it.each([
+    { upstream: 401, status: 502, message: "Deploy Panel rejected your API key. Check the Deploy Panel API key in Settings." },
+    { upstream: 403, status: 403, message: "Unauthorized — invalid API key" },
+  ])(
+    "returns a JSON error (not a stream) and never a 401 when deploy-panel rejects with $upstream",
+    async ({ upstream, status, message }) => {
+      mockGetCredential.mockResolvedValue("dp_bad_token");
 
-    vi.stubGlobal(
-      "fetch",
-      vi.fn().mockResolvedValue(
-        new Response(JSON.stringify({ message: "Unauthorized — invalid API key" }), {
-          status: 401,
-          headers: { "Content-Type": "application/json" },
-        }),
-      ),
-    );
+      vi.stubGlobal(
+        "fetch",
+        vi.fn().mockResolvedValue(
+          new Response(JSON.stringify({ message: "Unauthorized — invalid API key" }), {
+            status: upstream,
+            headers: { "Content-Type": "application/json" },
+          }),
+        ),
+      );
 
-    const res = await installRelay({
-      name: "my-vps",
-      host: "1.2.3.4",
-      sshPassword: "sentinel-secret-xyz",
-    });
+      const res = await installRelay({
+        name: "my-vps",
+        host: "1.2.3.4",
+        sshPassword: "sentinel-secret-xyz",
+      });
 
-    expect(res.status).toBe(401);
-    const body = (await res.json()) as { error: string; message: string };
-    expect(body.error).toBe("install_relay_failed");
-    expect(body.message).toBe("Unauthorized — invalid API key");
-    // The upstream-error path must not echo the submitted SSH secret.
-    expect(JSON.stringify(body)).not.toContain("sentinel-secret-xyz");
-    // The response must not be a stream.
-    expect(res.headers.get("Content-Type")).not.toContain("text/event-stream");
-  });
+      expect(res.status).toBe(status);
+      const body = (await res.json()) as { error: string; message: string };
+      expect(body.error).toBe("install_relay_failed");
+      expect(body.message).toBe(message);
+      // The upstream-error path must not echo the submitted SSH secret.
+      expect(JSON.stringify(body)).not.toContain("sentinel-secret-xyz");
+      // The response must not be a stream.
+      expect(res.headers.get("Content-Type")).not.toContain("text/event-stream");
+    },
+  );
 
   it("returns a JSON error when deploy-panel rejects with 400 (upstream validation)", async () => {
     mockGetCredential.mockResolvedValue("dp_token");

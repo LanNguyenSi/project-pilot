@@ -3,7 +3,7 @@ type: module
 title: Forge-to-tasks migration lifecycle
 description: How a project-forge preview's task list is snapshotted per forge session, bound to the published repo, imported into agent-tasks through the flat v1 batch path or the dependency-aware v2 path, and deleted only after a complete migration; re-runs rely on externalRef dedupe.
 tags: [forge, agent-tasks, migration, snapshot, idempotency]
-timestamp: 2026-12-07T13:09:14Z
+timestamp: 2026-12-11T07:28:13Z
 sources:
   - backend/src/routes/forge.ts
   - backend/src/services/forge-task-snapshot.ts
@@ -26,12 +26,12 @@ they are in agent-tasks; from then on agent-tasks is the source of truth.
 ## Entry points
 
 - `POST /api/forge/generate` saves the snapshot
-  (`backend/src/routes/forge.ts:112-119#"failed to snapshot preview tasks"`).
+  (`backend/src/routes/forge.ts:135-141#"failed to snapshot preview tasks"`).
 - `POST /api/forge/publish` binds it to the published repo
-  (`backend/src/routes/forge.ts:166-172#"failed to link snapshot"`).
+  (`backend/src/routes/forge.ts:189-194#"failed to link snapshot"`).
 - `POST /api/forge/migrate-tasks` takes `repoUrl` and an optional `teamId`
   and runs `migrateForgeTasks`
-  (`backend/src/routes/forge.ts:178-189#"migrateForgeTasks(userId, repoUrl, teamId)"`).
+  (`backend/src/routes/forge.ts:208-212#"migrateForgeTasks(userId, repoUrl, teamId)"`).
 
 All three sit behind `requireAuth` and the CSRF header check (see
 [request gating and sessions](request-gating-and-sessions.md)), and every
@@ -133,7 +133,7 @@ when no snapshot task carries one
 carries, keeping only string ids and dropping an empty list
 (`backend/src/services/forge-task-snapshot.ts:70-81#".map(normalizeTaskDependsOn);"`),
 and the generate route saves that list as the snapshot
-(`backend/src/routes/forge.ts:116#"extractPreviewTasks(result.data.preview)"`).
+(`backend/src/routes/forge.ts:139#"extractPreviewTasks(result.data.preview)"`).
 
 ### v1: flat batch import
 

@@ -206,6 +206,34 @@ describe("forge routes", () => {
   });
 
   // ==========================================================================
+  // Upstream 401 and 403 on every pass-through route
+  // ==========================================================================
+
+  describe("rejected forge key on the pass-through routes", () => {
+    const KEY_REJECTED = "Project Forge rejected your API key. Check the Project Forge key in Settings.";
+    const routes: Array<{ label: string; send: () => Promise<Response> }> = [
+      { label: "GET /projects", send: () => call("/projects") },
+      { label: "DELETE /projects/:id", send: () => call("/projects/proj-1", { method: "DELETE" }) },
+      { label: "POST /generate", send: () => postJson("/generate", { projectName: "demo", summary: "A demo" }) },
+      { label: "GET /preview", send: () => call(`/preview?sessionId=${VALID_SESSION_ID}`) },
+      { label: "POST /publish", send: () => postJson("/publish", { sessionId: VALID_SESSION_ID }) },
+    ];
+    const cases = routes.flatMap((r) => [
+      { ...r, upstream: 401, status: 502, error: KEY_REJECTED },
+      { ...r, upstream: 403, status: 403, error: "Forge says no" },
+    ]);
+
+    it.each(cases)("$label: upstream $upstream answers $status", async ({ send, upstream, status, error }) => {
+      vi.stubGlobal("fetch", vi.fn().mockResolvedValue(jsonResponse(upstream, { error: "Forge says no" })));
+
+      const res = await send();
+      // A 401 must never reach the frontend: it reads it as a lost pilot session.
+      expect(res.status).toBe(status);
+      expect(await res.json()).toEqual({ error });
+    });
+  });
+
+  // ==========================================================================
   // GET /preview
   // ==========================================================================
 

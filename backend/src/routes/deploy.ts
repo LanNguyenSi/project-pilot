@@ -387,6 +387,11 @@ deploy.post(
       } catch {
         message = `upstream error ${upstream.status}`;
       }
+      // Same rule as deployRequest: a refused key (401) must not reach the
+      // frontend as a 401, which it reads as a lost pilot session.
+      if (isKeyRejected(upstream.status)) {
+        return c.json({ error: "install_relay_failed", message: DEPLOY_PANEL_KEY_REJECTED_MESSAGE }, 502);
+      }
       return c.json({ error: "install_relay_failed", message }, upstream.status as any);
     }
 
