@@ -53,6 +53,8 @@ Project and claimable-task counts come from agent-tasks; server, online-server, 
 - `GET    /api/forge/ai-assist/capabilities` AI magic-fill availability (provider, model, features; `reason` when pilot cannot use forge: `no_credential`, `credential_rejected`, `credential_unreadable`, `unavailable`; a disabled answer reported by forge itself is passed through without `reason`), via the user's forge key
 - `POST   /api/forge/ai-assist/magic-fill` AI-assisted project form fill from a prompt, via the user's forge key (`/api/v1/ai-assist`)
 
+Errors: a `401` from project-forge (the stored key was refused) never reaches the client as a `401`, which means a lost pilot session: every forge route above except `capabilities` answers `502` with `Project Forge rejected your API key. Check the Project Forge key in Settings.` (`capabilities` answers a degraded 200 with `reason: credential_rejected`). A `403` from project-forge keeps its status and the service's text, except on the two `ai-assist` routes, which treat it like a refused key. `POST /api/deploy/install-relay` follows the same rule for deploy-panel (`502`, or the upstream `403` kept).
+
 ## Tasks proxy (agent-tasks)
 
 - `GET  /api/tasks/projects` list projects
@@ -84,7 +86,7 @@ Project and claimable-task counts come from agent-tasks; server, online-server, 
 
 ## Health
 
-- `GET /api/health` health check with DB status: `200 {"status":"ok","db":"connected"}` after `SELECT 1` and a read of the `User` table, `503 {"status":"degraded","db":"disconnected"}` when the database does not answer, `503 {"status":"degraded","db":"schema_missing"}` when it answers but the table is not there (no schema applied). The Docker healthcheck, the relay health gate and `make deploy` poll this route, so an unapplied schema is not a green deploy.
+- `GET /api/health` health check: `200 {"status":"ok"}` after `SELECT 1` and a read of the `User` table, `503 {"status":"unavailable"}` when the database does not answer or when it answers but the table is not there (no schema applied). The body carries no reason on purpose: the route is anonymous, and "database unreachable" versus "schema missing" tells a stranger which half of the deployment is down. The reason is logged on the backend as exactly one line (`[health] database unreachable` or `[health] database schema missing`), never including the caught error, so the log carries no credentials and no connection URL. The status codes are unchanged: the Docker healthcheck, the relay health gate and `make deploy` poll this route and decide on the status alone, so an unapplied schema is not a green deploy.
 
 ## Validation surface
 

@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
-import { apiFetch } from "@/lib/api";
+import { apiFetch, isSessionLost } from "@/lib/api";
 import { Button, Card, EmptyState, ErrorBanner, Icon, Input, Modal, Select, SkeletonProjectCard, Textarea, useToast } from "@/components/ui";
 import { PageHeader } from "@/components/layout/PageHeader";
 
@@ -67,7 +67,7 @@ export default function TaskProjectsPage() {
   useEffect(() => {
     fetchData()
       .catch((err: Error) => {
-        if (err.message.includes("401")) return router.push("/login");
+        if (isSessionLost(err)) return router.push("/login");
         setError(err.message);
       })
       .finally(() => setLoading(false));

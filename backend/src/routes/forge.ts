@@ -1,4 +1,4 @@
-import { Hono } from "hono";
+import { Hono, type Context } from "hono";
 import { z } from "zod";
 import { config } from "../config/index.js";
 import { requireAuth } from "../middleware/auth.js";
@@ -24,6 +24,16 @@ const FORGE_URL = config.PROJECT_FORGE_URL;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 const FORGE_NOT_CONFIGURED = "Project Forge not configured. Add your API key in Settings.";
+
+/**
+ * Shown when project-forge answers 401 to a proxied call, i.e. it refused the
+ * user's stored API key. The refusal is about that key, never about the pilot
+ * session, so the status is rewritten to 502 and the text names the service and
+ * Settings: passing a 401 through would read as "you are signed out" to the
+ * pages that redirect on a 401 status.
+ */
+const FORGE_KEY_REJECTED_MESSAGE =
+  "Project Forge rejected your API key. Check the Project Forge key in Settings.";
 
 async function forgeRequest<T>(userId: string, path: string, options?: RequestInit): Promise<{ ok: true; data: T } | { ok: false; error: string; status: number }> {
   const token = await getCredential(userId, "project-forge");
@@ -62,11 +72,24 @@ async function forgeRequest<T>(userId: string, path: string, options?: RequestIn
   }
 }
 
+/**
+ * The one place that turns a failed `forgeRequest` into the route's answer. An
+ * upstream 401 becomes 502 with `FORGE_KEY_REJECTED_MESSAGE`. Every other status
+ * is passed through with the upstream text, including a 403: the key is
+ * accepted but forge refused the action, and the frontend redirects to sign-in
+ * only on a 401 status, never on the text. The two ai-assist routes handle
+ * their own statuses (capabilities needs the real one).
+ */
+function forgeFailure(c: Context<AppEnv>, result: { error: string; status: number }) {
+  if (result.status === 401) return c.json({ error: FORGE_KEY_REJECTED_MESSAGE }, 502);
+  return c.json({ error: result.error }, result.status as any);
+}
+
 // GET /forge/projects — list created projects
 forge.get("/projects", async (c) => {
   const userId = c.get("userId")!;
   const result = await forgeRequest<{ projects: unknown[]; total: number }>(userId, "/api/v1/projects");
-  if (!result.ok) return c.json({ error: result.error }, result.status as any);
+  if (!result.ok) return forgeFailure(c, result);
   return c.json(result.data);
 });
 
@@ -77,7 +100,7 @@ forge.delete("/projects/:id", async (c) => {
   const result = await forgeRequest<{ ok: boolean }>(userId, `/api/v1/projects?id=${encodeURIComponent(id)}`, {
     method: "DELETE",
   });
-  if (!result.ok) return c.json({ error: result.error }, result.status as any);
+  if (!result.ok) return forgeFailure(c, result);
   return c.json(result.data);
 });
 
@@ -107,7 +130,7 @@ forge.post(
       body: JSON.stringify(body),
     });
 
-    if (!result.ok) return c.json({ error: result.error }, result.status as any);
+    if (!result.ok) return forgeFailure(c, result);
 
     // Snapshot the preview tasks so they survive the (stateless) forge session
     // and can later be migrated into agent-tasks by repo. Best-effort: a snapshot
@@ -134,7 +157,7 @@ forge.get("/preview", async (c) => {
     userId,
     `/api/v1/preview?sessionId=${encodeURIComponent(sessionId)}`,
   );
-  if (!result.ok) return c.json({ error: result.error }, result.status as any);
+  if (!result.ok) return forgeFailure(c, result);
   return c.json(result.data);
 });
 
@@ -161,7 +184,7 @@ forge.post(
       body: JSON.stringify({ sessionId }),
     });
 
-    if (!result.ok) return c.json({ error: result.error }, result.status as any);
+    if (!result.ok) return forgeFailure(c, result);
 
     // Bind the task snapshot to the repo it was just published to, so the Forge
     // UI can offer "migrate tasks" keyed by repo. Best-effort.
@@ -210,9 +233,6 @@ forge.post("/migrate-tasks", zValidate("json", migrateSchema), async (c) => {
 // quota already spent.
 
 const AI_ASSIST_PATH = "/api/v1/ai-assist";
-
-const FORGE_KEY_REJECTED_MESSAGE =
-  "Project Forge rejected your API key. Check the Project Forge key in Settings.";
 
 type CapabilitiesReason = "no_credential" | "credential_rejected" | "credential_unreadable" | "unavailable";
 

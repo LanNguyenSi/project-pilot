@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
-import { apiFetch } from "@/lib/api";
+import { apiFetch, isSessionLost } from "@/lib/api";
 import { Badge, Button, Card, Icon, SkeletonBox } from "@/components/ui";
 import { PageHeader } from "@/components/layout/PageHeader";
 import { useAuth } from "@/lib/auth-context";
@@ -54,7 +54,7 @@ export default function DashboardPage() {
           setLoadFailed(false);
         }
       } catch (err) {
-        if (err instanceof Error && (err.message.includes("401") || err.message.includes("Not authenticated"))) {
+        if (isSessionLost(err)) {
           router.push("/login");
         } else if (!cancelled) {
           // Keep any earlier data; the render below decides what to show.

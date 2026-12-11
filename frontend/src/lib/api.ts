@@ -89,9 +89,11 @@ export async function apiFetch<T>(
     // upstream errors as { error: "..." }. Prefer a non-empty message (the
     // human text); else keep a non-empty error unless it is a machine code
     // like `invalid_credentials`; else the status-text fallback, which keeps
-    // the status in the message for readers that match on it (dashboard's
-    // `includes("401")` redirect). Actionable server messages (e.g. "Connect
-    // your GitHub account") reach the UI instead of a generic "API error: 403".
+    // the status in the message so a reader still sees which status failed.
+    // Lost-session redirects never read the text: they branch on the
+    // ApiError's status through isSessionLost below. Actionable server
+    // messages (e.g. "Connect your GitHub account") reach the UI instead of
+    // a generic "API error: 403".
     if (res.status === 429) {
       // The limiter answers { error: "rate_limited", message: "..." }: the
       // human text is the message, not the machine code. Retry-After is only
@@ -135,4 +137,27 @@ export async function apiFetch<T>(
   }
 
   return res.json();
+}
+
+/**
+ * True when an error thrown by {@link apiFetch} means the pilot session was
+ * lost: the backend's `requireAuth` answers 401 with a human prose `message`
+ * naming the missing or expired session. The pages of the (app) group
+ * use it to send the user to /login.
+ *
+ * Matches the ApiError's status, never its text, for two reasons:
+ * - A proxy route can pass through an upstream error whose text mentions a
+ *   status number ("... 401 ...") although the pilot session is fine; a
+ *   text match would sign the user out over that. Credential refusals from
+ *   the upstream services are rewritten by the proxies
+ *   (`backend/src/services/agent-tasks-client.ts`,
+ *   `backend/src/routes/deploy.ts`, `backend/src/routes/forge.ts`) so they
+ *   do not arrive as a 401, and a 403 or 502 that does carry "401" in its
+ *   text is not a lost session.
+ * - The human message of a real 401 carries no number at all, so a text
+ *   match on "401" misses it and a signed-out user keeps staring at an
+ *   error banner instead of reaching the sign-in page.
+ */
+export function isSessionLost(err: unknown): boolean {
+  return err instanceof ApiError && err.status === 401;
 }

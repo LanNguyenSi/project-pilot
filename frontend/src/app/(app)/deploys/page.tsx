@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
-import { apiFetch } from "@/lib/api";
+import { apiFetch, isSessionLost } from "@/lib/api";
 import { Badge, Button, Card, ConfirmModal, EmptyState, ErrorBanner, Icon, Input, Modal, Select, SkeletonBox, useToast } from "@/components/ui";
 import { PageHeader } from "@/components/layout/PageHeader";
 import { InstallRelayWizard } from "@/components/deploys/InstallRelayWizard";
@@ -116,7 +116,7 @@ export default function DeploysPage() {
       setApps(appData.apps);
       setTasksProjects(tasksData.projects);
     } catch (err) {
-      if (err instanceof Error && err.message.includes("401")) {
+      if (isSessionLost(err)) {
         router.push("/login");
         return;
       }

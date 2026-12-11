@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
-import { apiFetch } from "@/lib/api";
+import { apiFetch, isSessionLost } from "@/lib/api";
 import { Button, Card, Collapsible, ErrorBanner, Input, Select, Textarea, useToast } from "@/components/ui";
 import { PageHeader } from "@/components/layout/PageHeader";
 
@@ -43,7 +43,7 @@ export default function CreateTaskPage() {
         else setError("Project not found");
       })
       .catch((err: Error) => {
-        if (err.message.includes("401")) return router.push("/login");
+        if (isSessionLost(err)) return router.push("/login");
         setError(err.message);
       });
   }, [projectId, router]);

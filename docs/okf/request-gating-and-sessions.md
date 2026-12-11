@@ -3,7 +3,7 @@ type: invariant
 title: Request gating and session model
 description: Global CORS and security headers, CSRF registered per route prefix in app.ts, requireAuth registered per router, opaque hashed session tokens with SameSite Strict for password sign-in and Lax for GitHub sign-in, per-process rate limits on four public auth endpoints, the credential write, the forge magic-fill proxy and five expensive proxy routes keyed on the last X-Forwarded-For entry, and a CSP that only the frontend sets.
 tags: [auth, sessions, csrf, cors, rate-limit, headers, csp]
-timestamp: 2026-12-07T13:09:14Z
+timestamp: 2026-12-11T07:27:33Z
 sources:
   - backend/src/app.ts
   - backend/src/middleware/auth.ts
@@ -157,7 +157,7 @@ Eleven routes are limited, each per minute:
 - `POST /api/forge/ai-assist/magic-fill`, 10, also per signed-in user id, so
   one account cannot spend the operator's LLM key from many addresses; the
   cheap `GET /api/forge/ai-assist/capabilities` probe stays unlimited
-  (`backend/src/routes/forge.ts:274#"keyGenerator: userKey"`),
+  (`backend/src/routes/forge.ts:294#"keyGenerator: userKey"`),
 - `POST /api/deploy/install-relay`, 3, also per signed-in user id: one call
   streams a deploy-panel relay install that runs SSH on a third-party VPS for
   up to about ten minutes
@@ -173,8 +173,8 @@ Eleven routes are limited, each per minute:
 - `POST /api/forge/generate`, 5, also per signed-in user id, and
   `POST /api/forge/publish`, 5, also per signed-in user id: both spend the
   operator's AI and GitHub quota on project-forge and hold the request for up
-  to 60 s (`backend/src/routes/forge.ts:100#"keyGenerator: userKey"`,
-  `backend/src/routes/forge.ts:153#"keyGenerator: userKey"`).
+  to 60 s (`backend/src/routes/forge.ts:123#"keyGenerator: userKey"`,
+  `backend/src/routes/forge.ts:176#"keyGenerator: userKey"`).
 
 All per-user limits share one `userKey` generator defined once in
 `backend/src/middleware/rate-limit-keys.ts`.

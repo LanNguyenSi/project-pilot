@@ -14,7 +14,7 @@ const TASKS_URL = config.AGENT_TASKS_URL;
  * `forge.ts`'s `FORGE_KEY_REJECTED_MESSAGE`: the refusal is about that token,
  * never about the pilot session, so the status is rewritten to 502 and the
  * text names the service and Settings. Passing a 401 through would read as
- * "you are signed out" to the pages that redirect on a 401.
+ * "you are signed out" to the pages that redirect on a 401 status.
  */
 const AGENT_TASKS_KEY_REJECTED_MESSAGE =
   "Agent Tasks rejected your token. Check the Agent Tasks token in Settings.";
@@ -25,9 +25,9 @@ const AGENT_TASKS_KEY_REJECTED_MESSAGE =
  * (an agent token may not create projects or trigger a GitHub sync). Saying
  * "rejected your token" here would contradict the list that loaded with the
  * same token seconds earlier, so the answer keeps the 403 (safe to pass
- * through: every frontend reader matches only "401") and names the service.
- * When the upstream body carries a human message it is forwarded trimmed,
- * because it is the actionable part ("Agents cannot trigger sync").
+ * through: the frontend redirects only on an ApiError with status 401, never
+ * on the text) and names the service. When the upstream body carries a human
+ * message it is forwarded trimmed, the actionable part ("Agents cannot trigger sync").
  */
 const AGENT_TASKS_ACTION_REFUSED_MESSAGE =
   "Agent Tasks refused this action for your token.";

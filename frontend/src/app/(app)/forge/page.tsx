@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
-import { apiFetch, ApiError } from "@/lib/api";
+import { apiFetch, ApiError, isSessionLost } from "@/lib/api";
 import Link from "next/link";
 import { Badge, Button, Card, ConfirmModal, EmptyState, ErrorBanner, Icon, Modal, Select, SkeletonBox, useToast } from "@/components/ui";
 import { PageHeader } from "@/components/layout/PageHeader";
@@ -134,7 +134,7 @@ export default function ForgePage() {
         setTasksProjects(tasksData.projects);
       })
       .catch((err: Error) => {
-        if (err.message.includes("401")) return router.push("/login");
+        if (isSessionLost(err)) return router.push("/login");
         setError(err.message);
       })
       .finally(() => setLoading(false));

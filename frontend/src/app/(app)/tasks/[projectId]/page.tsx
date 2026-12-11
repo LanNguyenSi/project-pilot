@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent } from "react";
 import { useParams, useRouter } from "next/navigation";
-import { apiFetch } from "@/lib/api";
+import { apiFetch, isSessionLost } from "@/lib/api";
 import { useDocumentTitle } from "@/lib/use-document-title";
 import { Badge, Button, Card, EmptyState, ErrorBanner, Icon, Select, SkeletonRow } from "@/components/ui";
 import { PageHeader } from "@/components/layout/PageHeader";
@@ -85,7 +85,7 @@ export default function ProjectTasksPage() {
         }
       })
       .catch((err: Error) => {
-        if (err.message.includes("401")) return router.push("/login");
+        if (isSessionLost(err)) return router.push("/login");
         setError(err.message);
       })
       .finally(() => setLoading(false));
