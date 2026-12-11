@@ -145,16 +145,27 @@ describe("GET /api/health", () => {
     expect(await schema.text()).toBe(unreachableBody);
   });
 
-  it("keeps credentials and the connection URL out of both the body and the log", async () => {
-    const secret = new Error(
-      "Can't reach database server at db.internal:5432 (`postgresql://pilot:sup3rs3cret@db.internal:5432/pilot`)",
+  // The secret has to reach each catch on its own: a failing ping returns
+  // before the table read, so it never proves anything about the second one.
+  it.each([
+    { step: "the ping", pingFails: true, code: undefined },
+    { step: "the table read (missing table)", pingFails: false, code: "P2021" },
+    { step: "the table read (other failure)", pingFails: false, code: "P2024" },
+  ])("keeps credentials and the connection URL out of the body and the log when $step fails", async ({ pingFails, code }) => {
+    const secret = Object.assign(
+      new Error(
+        "Can't reach database server at db.internal:5432 (`postgresql://pilot:sup3rs3cret@db.internal:5432/pilot`)",
+      ),
+      { code },
     );
-    ping.mockRejectedValue(secret);
+    if (pingFails) ping.mockRejectedValue(secret);
+    else ping.mockResolvedValue([{ "?column?": 1 }]);
     findUser.mockRejectedValue(secret);
     const res = await get();
-    const body = await res.text();
-    expect(body).not.toMatch(/pilot|sup3rs3cret|db\.internal|postgresql/i);
-    const logged = loggedLines().join("\n");
-    expect(logged).not.toMatch(/pilot:|sup3rs3cret|db\.internal|postgresql/i);
+    expect(res.status).toBe(503);
+    expect(await res.text()).not.toMatch(/pilot|sup3rs3cret|db\.internal|postgresql/i);
+    const lines = loggedLines();
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).not.toMatch(/pilot|sup3rs3cret|db\.internal|postgresql/i);
   });
 });
