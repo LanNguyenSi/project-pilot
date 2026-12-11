@@ -11,7 +11,7 @@ export function isValidService(s: string): s is ServiceName {
 
 /**
  * Thrown when a stored credential exists but cannot be decrypted, for example
- * after SESSION_SECRET changed. The user has to re-enter the credential.
+ * after SESSION_SECRET or CREDENTIAL_KEY changed, or when its key id is no longer configured. The user has to re-enter the credential.
  */
 export class CredentialUnreadableError extends Error {
   readonly status = 409;

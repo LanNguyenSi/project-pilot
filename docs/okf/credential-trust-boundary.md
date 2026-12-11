@@ -1,11 +1,13 @@
 ---
 type: invariant
 title: Credential and identity trust boundaries
-description: SESSION_SECRET is the only key material for stored service credentials, and its only other reader is the HMAC key of the login known-device cookie; the GitHub access token is used for sign-in, forwarded once to the three module hosts and never stored; a failed module registration still signs the user in; the MCP server never touches the credential store.
+description: SESSION_SECRET is the default key material for stored service credentials unless the optional CREDENTIAL_KEY is set, and its only other reader is the HMAC key of the login known-device cookie; the GitHub access token is used for sign-in, forwarded once to the three module hosts and never stored; a failed module registration still signs the user in; the MCP server never touches the credential store.
 tags: [credentials, encryption, oauth, identity, mcp]
 timestamp: 2026-12-11T07:27:33Z
 sources:
   - backend/src/lib/crypto.ts
+  - backend/src/lib/credential-keys.ts
+  - backend/src/scripts/reencrypt-credentials.ts
   - backend/src/config/index.ts
   - backend/src/services/auth.ts
   - backend/src/middleware/login-failure-lock.ts
@@ -35,15 +37,19 @@ third, separate trust domain with its own keys.
 
 ## The invariants
 
-- `SESSION_SECRET` is the root of every stored credential's encryption key,
-  and the only other thing in the backend that reads it is the HMAC subkey
+- Without `CREDENTIAL_KEY`, `SESSION_SECRET` is the root of every stored
+  credential's encryption key. With it, new values are written under that key
+  (format `v2`, key id in the clear and authenticated); values in the old
+  four-part format are always read under `SESSION_SECRET`. The only other
+  thing in the backend that reads `SESSION_SECRET` is the HMAC subkey
   of the login known-device cookie
   (`backend/src/middleware/login-failure-lock.ts:288#"project-pilot:login-known-device:v1"`),
   which only exempts a returning browser from the failed-login lock (and
   keys that cookie's name). Sessions
   do not use it.
-- Rotating `SESSION_SECRET` makes every stored credential unreadable and every
-  known-device cookie invalid; it does not end any session.
+- Rotating `SESSION_SECRET` makes every old-format stored credential
+  unreadable and every known-device cookie invalid; it does not end any
+  session. Values already re-encrypted under `CREDENTIAL_KEY` survive it.
 - The GitHub access token is never written to the database. After the
   callback has used it to identify the user, it is sent once to each of the
   three module hosts and then dropped.
@@ -53,21 +59,34 @@ third, separate trust domain with its own keys.
 
 ## Stored credentials: one key root
 
-The key derivation runs scrypt over `config.SESSION_SECRET` with a
-per-ciphertext salt, asynchronously on the libuv thread pool so a write or a
-read does not block the event loop
-(`backend/src/lib/crypto.ts:21#"scrypt(config.SESSION_SECRET, salt, KEY_LENGTH"`).
-`encrypt` draws a fresh salt and IV for every call and stores AES-256-GCM
-output as `salt:iv:tag:ciphertext`
-(`backend/src/lib/crypto.ts:50-51#"const iv = randomBytes(IV_LENGTH);"`).
-Only `decrypt` caches derived keys, at most 256 salts, oldest evicted first,
-and concurrent decrypts of one salt share a single derivation
-(`backend/src/lib/crypto.ts:39#"while (keyCache.size > KEY_CACHE_MAX)"`).
-The config schema requires the secret to be at least 16 characters
-(`backend/src/config/index.ts:6#"SESSION_SECRET: z.string().min(16),"`),
+Two formats exist, told apart by their shape. The old format derives the
+key with scrypt over `config.SESSION_SECRET` and a per-ciphertext salt,
+asynchronously on the libuv thread pool so a write or a read does not block
+the event loop
+(`backend/src/lib/crypto.ts:33#"scrypt(secret, salt, KEY_LENGTH"`), and stores
+AES-256-GCM output as `salt:iv:tag:ciphertext`
+(`backend/src/lib/crypto.ts:111#"const iv = randomBytes(IV_LENGTH);"`). Only
+legacy decrypt caches derived keys, at most 256 entries keyed by a
+fingerprint of the secret plus the salt, oldest evicted first, and
+concurrent decrypts of one salt share a single derivation
+(`backend/src/lib/crypto.ts:64#"while (keyCache.size > KEY_CACHE_MAX)"`).
+With `CREDENTIAL_KEY` set, `encrypt` writes `v2:keyId:iv:tag:ciphertext`
+under a key derived with HKDF from the 32 configured bytes, and binds the
+marker and the key id as additional authenticated data
+(`backend/src/lib/crypto.ts:138-139#"return current ? encryptV2(plaintext, current) : encryptLegacy(plaintext);"`).
+The key id is an HMAC fingerprint, not a plain hash, so it gives no offline
+test for a guessed key
+(`backend/src/lib/credential-keys.ts:61#"update(KEY_ID_LABEL)"`).
+`decrypt` picks the key by the id in the value, from `CREDENTIAL_KEY` and the
+decrypt-only `CREDENTIAL_KEYS_OLD`, and never tries another key.
+The config schema requires `SESSION_SECRET` to be at least 16 characters
+(`backend/src/config/index.ts:7#"SESSION_SECRET: z.string().min(16),"`),
 and with `NODE_ENV=production` the backend also refuses to start on the
 placeholder values shipped in the example and compose templates
-(`backend/src/config/index.ts:56#"export const PLACEHOLDER_SESSION_SECRETS = ["`).
+(`backend/src/config/index.ts:63#"export const PLACEHOLDER_SESSION_SECRETS = ["`).
+Both new keys are validated at startup (length, characters, duplicates, and a
+placeholder key in production) with messages that never carry a value
+(`backend/src/config/index.ts:129#"keyring = buildKeyring(data.CREDENTIAL_KEY, data.CREDENTIAL_KEYS_OLD);"`).
 
 Despite its name, the value plays no part in sessions. A session token is 32
 random bytes (`backend/src/services/auth.ts:100-101#"randomBytes(32).toString("`),
@@ -85,9 +104,14 @@ only decrypting reader
 
 ### What a `SESSION_SECRET` rotation does
 
-`decrypt` derives the key from the current secret, so a ciphertext written
-under the old one fails the GCM tag check and throws
-(`backend/src/lib/crypto.ts:78-79#"decrypted += decipher.final("`).
+For an old-format value, `decrypt` derives the key from the current secret,
+so a ciphertext written under the old one fails the GCM tag check and throws
+(`backend/src/lib/crypto.ts:154#"decrypted += decipher.final("`). The same
+happens to a `v2` value whose key id is not configured, or whose bytes were
+changed. The operator-run script `reencrypt-credentials` moves every value
+under the current `CREDENTIAL_KEY` before the secret changes, which is the
+order that loses nothing
+(`backend/src/scripts/reencrypt-credentials.ts:50#"isUnderCurrentKey(row.token)"`).
 `getCredential` catches that error and throws `CredentialUnreadableError`
 instead
 (`backend/src/services/credentials.ts:49-53#"throw new CredentialUnreadableError(service);"`),
@@ -158,9 +182,9 @@ The three target hosts come from `PROJECT_FORGE_URL`, `AGENT_TASKS_URL` and
 `DEPLOY_PANEL_URL`
 (`backend/src/services/module-registration.ts:17-21#"config.DEPLOY_PANEL_URL,"`),
 which default to the public opentriologue hosts
-(`backend/src/config/index.ts:41-49#"deploy-panel.opentriologue.ai"`). With
+(`backend/src/config/index.ts:56#"deploy-panel.opentriologue.ai"`). With
 `NODE_ENV=production` a missing or empty URL stops startup
-(`backend/src/config/index.ts:65#"const SERVICE_URL_KEYS = ["`), so these
+(`backend/src/config/index.ts:72#"const SERVICE_URL_KEYS = ["`), so these
 public defaults never receive tokens in production. These
 variables therefore decide who receives every signing-in user's GitHub token
 with the scopes above. A module error is mapped to a status code only,

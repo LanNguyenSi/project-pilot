@@ -324,3 +324,96 @@ describe("password pool sizing validation", () => {
     }
   });
 });
+
+describe("optional credential keys (CREDENTIAL_KEY, CREDENTIAL_KEYS_OLD)", () => {
+  const KEY_HEX = "a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90";
+  const KEY_BASE64 = "obLD1OX2BxgpOktcbX6PkKGyw9Tl9gcYKTpLXG1+j5A=";
+  const OTHER_HEX = "0f1e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c4b5a69788796a5b4c3d2e1f0";
+  const THIRD_HEX = "5566778899aabbccddeeff00112233445566778899aabbccddeeff0011223344";
+  const PLACEHOLDER_HEX = "00".repeat(32);
+  const PLACEHOLDER_BASE64 = Buffer.alloc(32, 7).toString("base64");
+  const ENVIRONMENTS = ["development", "production"] as const;
+
+  const messageOf = (env: NodeJS.ProcessEnv): string => {
+    try {
+      parseConfig(env);
+    } catch (error) {
+      return String(error);
+    }
+    return "";
+  };
+
+  type ValidRow = { NODE_ENV: (typeof ENVIRONMENTS)[number]; name: string; env: Record<string, string> };
+  it.each(
+    ENVIRONMENTS.flatMap((NODE_ENV): ValidRow[] => [
+      { NODE_ENV, name: "both unset", env: {} },
+      { NODE_ENV, name: "both empty", env: { CREDENTIAL_KEY: "", CREDENTIAL_KEYS_OLD: "" } },
+      { NODE_ENV, name: "both blank", env: { CREDENTIAL_KEY: "  ", CREDENTIAL_KEYS_OLD: "\n" } },
+      { NODE_ENV, name: "a hex key", env: { CREDENTIAL_KEY: KEY_HEX } },
+      { NODE_ENV, name: "a base64 key", env: { CREDENTIAL_KEY: KEY_BASE64 } },
+      { NODE_ENV, name: "a key and two old keys", env: { CREDENTIAL_KEY: KEY_HEX, CREDENTIAL_KEYS_OLD: `${OTHER_HEX}, ${THIRD_HEX}` } },
+      { NODE_ENV, name: "old keys without a current key", env: { CREDENTIAL_KEYS_OLD: OTHER_HEX } },
+    ]),
+  )("$NODE_ENV: $name starts without a warning", ({ NODE_ENV, env }) => {
+    expect(() => parseConfig(envWith({ NODE_ENV, ...env }))).not.toThrow();
+    expect(warnSpy.mock.calls).toHaveLength(0);
+  });
+
+  type KeyRow = { name: string; env: Record<string, string>; names: RegExp };
+  const INVALID: KeyRow[] = [
+    { name: "a short hex key", env: { CREDENTIAL_KEY: KEY_HEX.slice(0, 62) }, names: /CREDENTIAL_KEY/ },
+    { name: "a 31-byte base64 key", env: { CREDENTIAL_KEY: Buffer.alloc(31, 5).toString("base64") }, names: /CREDENTIAL_KEY/ },
+    { name: "a 33-byte base64 key", env: { CREDENTIAL_KEY: Buffer.alloc(33, 5).toString("base64") }, names: /CREDENTIAL_KEY/ },
+    { name: "free text", env: { CREDENTIAL_KEY: "not a key at all, really" }, names: /CREDENTIAL_KEY/ },
+    { name: "the second old entry", env: { CREDENTIAL_KEYS_OLD: `${OTHER_HEX},tooshort` }, names: /CREDENTIAL_KEYS_OLD entry 2/ },
+    { name: "the current key repeated in the old list", env: { CREDENTIAL_KEY: KEY_HEX, CREDENTIAL_KEYS_OLD: KEY_BASE64 }, names: /CREDENTIAL_KEYS_OLD entry 1 repeats/ },
+    { name: "an old key listed twice", env: { CREDENTIAL_KEYS_OLD: `${OTHER_HEX} ${OTHER_HEX.toUpperCase()}` }, names: /CREDENTIAL_KEYS_OLD entry 2 repeats/ },
+  ];
+
+  it.each(ENVIRONMENTS.flatMap((NODE_ENV) => INVALID.map((row) => ({ NODE_ENV, ...row }))))(
+    "$NODE_ENV: $name prevents the start and the message carries no key",
+    ({ NODE_ENV, env, names }) => {
+      const message = messageOf(envWith({ NODE_ENV, ...env }));
+      expect(message).toMatch(names);
+      for (const value of Object.values(env)) {
+        for (const piece of value.split(/[\s,]+/)) {
+          if (piece.length >= 8) expect(message).not.toContain(piece);
+        }
+      }
+    },
+  );
+
+  const PLACEHOLDERS: KeyRow[] = [
+    { name: "an all-zero hex key", env: { CREDENTIAL_KEY: PLACEHOLDER_HEX }, names: /CREDENTIAL_KEY\b/ },
+    { name: "a repeated-byte base64 key", env: { CREDENTIAL_KEY: PLACEHOLDER_BASE64 }, names: /CREDENTIAL_KEY\b/ },
+    { name: "a placeholder old key", env: { CREDENTIAL_KEY: KEY_HEX, CREDENTIAL_KEYS_OLD: PLACEHOLDER_HEX }, names: /CREDENTIAL_KEYS_OLD/ },
+  ];
+
+  it.each(PLACEHOLDERS)("production: $name prevents the start", ({ env, names }) => {
+    const message = messageOf(envWith({ NODE_ENV: "production", ...env }));
+    expect(message).toMatch(names);
+    expect(message).toMatch(/placeholder/i);
+    expect(message).not.toContain(PLACEHOLDER_HEX);
+    expect(message).not.toContain(PLACEHOLDER_BASE64);
+  });
+
+  it.each(PLACEHOLDERS)("development: $name starts with a warning that carries no key", ({ env, names }) => {
+    expect(() => parseConfig(envWith({ NODE_ENV: "development", ...env }))).not.toThrow();
+    expect(warnText()).toMatch(names);
+    expect(warnText()).not.toContain(PLACEHOLDER_HEX);
+    expect(warnText()).not.toContain(PLACEHOLDER_BASE64);
+  });
+
+  it("the shipped templates carry no usable key and compose passes both variables optionally", () => {
+    const read = (...path: string[]) => readFileSync(join(__dirname, "..", ...path), "utf8");
+    // A real value in a template would be a publicly known key.
+    expect(read(".env.example")).not.toMatch(/^\s*CREDENTIAL_KEYS?(_OLD)?\s*=\s*\S/m);
+    for (const file of ["docker-compose.yml", "docker-compose.prod.yml"]) {
+      const compose = read("..", file);
+      for (const name of ["CREDENTIAL_KEY", "CREDENTIAL_KEYS_OLD"]) {
+        // `:-` (not `:?`): an existing .env without the variable must still start.
+        expect(compose, `${file} ${name}`).toMatch(new RegExp(`^\\s+${name}:\\s*\\$\\{${name}:-\\}\\s*$`, "m"));
+      }
+    }
+  });
+});

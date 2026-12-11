@@ -56,6 +56,9 @@ services:
     environment:
       DATABASE_URL: postgresql://project_pilot:project_pilot@db:5432/project_pilot
       SESSION_SECRET: dev-credential-key-change-me
+      # Optional own key for stored credentials, see docs/configuration.md.
+      CREDENTIAL_KEY: ${CREDENTIAL_KEY:-}
+      CREDENTIAL_KEYS_OLD: ${CREDENTIAL_KEYS_OLD:-}
       PORT: "3001"
       CORS_ORIGINS: http://localhost:3000
       FRONTEND_URL: http://localhost:3000

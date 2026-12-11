@@ -28,9 +28,14 @@ vi.mock("../src/middleware/auth.js", () => ({
 import { prisma } from "../src/lib/prisma.js";
 import { app } from "../src/app.js";
 
+const UNKNOWN_KEY_ID = "v2:0123456789abcdef:" + "ab".repeat(12) + ":" + "cd".repeat(16) + ":ef01";
+
 describe("app error handler: unreadable stored credential", () => {
-  it("answers 409 credential_unreadable instead of a 500 when a route needs an undecryptable credential", async () => {
-    (prisma.serviceCredential.findUnique as any).mockResolvedValue({ token: "not-encrypted" });
+  it.each([
+    { name: "a malformed value", token: "not-encrypted" },
+    { name: "a v2 value whose key id is not configured", token: UNKNOWN_KEY_ID },
+  ])("answers 409 credential_unreadable instead of a 500 for $name when a route needs the credential", async ({ token }) => {
+    (prisma.serviceCredential.findUnique as any).mockResolvedValue({ token });
 
     const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
     const res = await app.request("/api/forge/projects", { method: "GET" });
@@ -39,9 +44,10 @@ describe("app error handler: unreadable stored credential", () => {
     const logged = String(errorSpy.mock.calls[0][0]);
     expect(logged).toContain("GET /api/forge/projects");
     expect(logged).toContain("project-forge");
-    expect(logged).not.toContain("not-encrypted");
+    expect(logged).not.toContain(token);
     errorSpy.mockRestore();
     const body = (await res.json()) as { error: string; code: string };
+    expect(JSON.stringify(body)).not.toContain(token);
     expect(body.code).toBe("credential_unreadable");
     expect(body.error).toMatch(/Re-enter it in \/settings/);
   });

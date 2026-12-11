@@ -18,8 +18,8 @@ level up (`architecture.md`, `api.md`, `configuration.md`) and the root
 ## Invariants
 
 - [Credential and identity trust boundaries](credential-trust-boundary.md),
-  `SESSION_SECRET` as the only key root for stored service credentials (and
-  what a rotation breaks), the GitHub access token that is forwarded to the
+  `SESSION_SECRET` as the default key root for stored service credentials, the
+  optional rotatable `CREDENTIAL_KEY` (and what a rotation breaks), the GitHub access token that is forwarded to the
   three module hosts and never stored, sign-in despite a failed module
   registration, and the MCP server's separate env-key trust domain.
 - [Request gating and session model](request-gating-and-sessions.md),

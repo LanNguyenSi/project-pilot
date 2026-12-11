@@ -65,6 +65,10 @@ services:
     environment:
       DATABASE_URL: postgresql://project_pilot:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set}@db:5432/project_pilot
       SESSION_SECRET: ${SESSION_SECRET}
+      # Optional: an own, rotatable key for stored credentials (see
+      # docs/configuration.md). Unset or empty keeps them under SESSION_SECRET.
+      CREDENTIAL_KEY: ${CREDENTIAL_KEY:-}
+      CREDENTIAL_KEYS_OLD: ${CREDENTIAL_KEYS_OLD:-}
       PORT: "3001"
       CORS_ORIGINS: https://project-pilot.opentriologue.ai
       FRONTEND_URL: https://project-pilot.opentriologue.ai
