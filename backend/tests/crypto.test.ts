@@ -56,6 +56,7 @@ const KEY_C = "5566778899aabbccddeeff00112233445566778899aabbccddeeff0011223344"
 const KEY_A_ID = "fb31e9598b7b6df5";
 const V2_FIXTURE_A =
   "v2:fb31e9598b7b6df5:0102030405060708090a0b0c:e75f00a623a8ece538f4d4e266e31c3d:e927f1173a";
+const V2_PARTS = V2_FIXTURE_A.split(":");
 
 function useKeys(current?: string, old?: string): void {
   settings.CREDENTIAL_KEY = current;
@@ -160,6 +161,20 @@ describe("crypto (AES-256-GCM)", () => {
       expect(err).toBeInstanceOf(Error);
       // Well-formed 4-part hex input, so the only pre-cipher guard cannot be
       // the source: the rejection is the GCM integrity failure itself.
+      expect((err as Error).message).not.toBe("Invalid encrypted format");
+    });
+
+    it("rejects a legacy value whose tag was cut short", async () => {
+      // GCM would accept a prefix of the tag unless the tag length is pinned.
+      // The untampered value is a control, and the literal fixture below
+      // ("decrypts a literal fixture written by the synchronous implementation")
+      // proves a full-length tag from the earlier code still reads.
+      const enc = await encrypt("secret data");
+      expect(await decrypt(enc)).toBe("secret data");
+      const parts = enc.split(":");
+      parts[2] = parts[2]!.slice(0, 16);
+      const err = await decrypt(parts.join(":")).then(() => null, (e: unknown) => e);
+      expect(err).toBeInstanceOf(Error);
       expect((err as Error).message).not.toBe("Invalid encrypted format");
     });
 
@@ -340,6 +355,17 @@ describe("crypto (AES-256-GCM)", () => {
       expect(await decrypt(enc)).toBe("tok");
     });
 
+    it.each([
+      { name: "a v2 value of the current key", value: V2_FIXTURE_A, expected: true },
+      { name: "four parts behind the marker", value: `v2:${KEY_A_ID}:${V2_PARTS[2]}:${V2_PARTS[3]}`, expected: false },
+      { name: "six parts", value: `${V2_FIXTURE_A}:00`, expected: false },
+      { name: "another marker with the current id", value: V2_FIXTURE_A.replace(/^v2/, "v3"), expected: false },
+      { name: "no marker, the current id second", value: V2_FIXTURE_A.replace(/^v2/, "aa"), expected: false },
+      { name: "another id", value: V2_FIXTURE_A.replace(KEY_A_ID, "0000000000000000"), expected: false },
+    ])("reports $name as under the current key: $expected", ({ value, expected }) => {
+      expect(isUnderCurrentKey(value)).toBe(expected);
+    });
+
     it("reports which values lie under the current key", async () => {
       const current = await encrypt("a");
       useKeys(undefined);
@@ -426,6 +452,11 @@ describe("crypto (AES-256-GCM)", () => {
       { name: "truncated tag", value: `v2:${ID}:${IV}:${TAG.slice(0, 16)}:${CT}` },
       { name: "short iv", value: `v2:${ID}:${IV.slice(0, 16)}:${TAG}:${CT}` },
       { name: "non-hex ciphertext", value: `v2:${ID}:${IV}:${TAG}:zz` },
+      // Node reads hex up to the first bad character and ignores the rest, so
+      // each part has to be checked whole.
+      { name: "iv with non-hex characters appended", value: `v2:${ID}:${IV}zz:${TAG}:${CT}` },
+      { name: "tag with non-hex characters appended", value: `v2:${ID}:${IV}:${TAG}zz:${CT}` },
+      { name: "ciphertext with non-hex characters appended", value: `v2:${ID}:${IV}:${TAG}:${CT}zz` },
       { name: "odd-length ciphertext", value: `v2:${ID}:${IV}:${TAG}:${CT}0` },
       { name: "four parts behind the marker", value: `v2:${IV}:${TAG}:${CT}` },
       { name: "six parts", value: `v2:${ID}:${IV}:${TAG}:${CT}:00` },

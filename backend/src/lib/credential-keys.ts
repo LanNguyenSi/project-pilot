@@ -55,8 +55,10 @@ function decodeKeyMaterial(raw: string): Buffer | null {
   return decoded.length === CREDENTIAL_KEY_BYTES ? decoded : null;
 }
 
-// Not a plain hash of the key: the id is stored next to the ciphertext, so it
-// must not let anyone test a guessed key offline.
+// Not a plain hash of the key, and only the first 8 bytes of the HMAC. The id
+// is stored next to the ciphertext, so it confirms a guessed key to anyone who
+// holds a guess (that is why a key must be 32 random bytes, never a passphrase).
+// For a random 32-byte key it reveals nothing usable.
 function keyId(material: Buffer): string {
   return createHmac("sha256", material).update(KEY_ID_LABEL).digest("hex").slice(0, 16);
 }

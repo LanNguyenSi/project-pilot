@@ -24,17 +24,19 @@ Without the two new variables nothing differs from before. Setting them is the o
 **Rotate it** (planned, or after the key leaked):
 
 1. Generate a new key. Set `CREDENTIAL_KEY` to it and move the previous value to `CREDENTIAL_KEYS_OLD` (add it to the list if there already is one). Redeploy.
-2. Take a backup (`make backup`), then run the script with `--dry-run`, then without, until it reports `updated=0` and `unreadable=0`.
+2. Take a backup (`make backup`), then run the script with `--dry-run`, then without, until it reports `updated=0` and `unreadable=0`; if rows stay `unreadable`, see below.
 3. Remove the previous key from `CREDENTIAL_KEYS_OLD` once no row and no dump you might still restore was written under it (dumps live for `KEEP_DAYS`, see [Backup and restore](#backup-and-restore)). A leaked key keeps opening every dump taken before the rotation, and rotating does not revoke the tokens themselves: rotate those at the services as well.
 
-**Re-encrypt script.** `reencrypt-credentials` rewrites every stored value that is not a `v2` value under the current `CREDENTIAL_KEY`: old-format values and `v2` values under an older key. Run it by hand, in the running backend container (it uses the container's environment and database):
+**Re-encrypt script.** `reencrypt-credentials` reads every stored value and rewrites each one that is not a `v2` value under the current `CREDENTIAL_KEY`: old-format values and `v2` values under an older key. A value that already carries the current key but does not decrypt (damaged) is counted as `unreadable`, not as `already_current`. Run it by hand, in the running backend container (it uses the container's environment and database):
 
 ```bash
 docker compose -f docker-compose.prod.yml exec backend node dist/scripts/reencrypt-credentials.js --dry-run
 docker compose -f docker-compose.prod.yml exec backend node dist/scripts/reencrypt-credentials.js
 ```
 
-It prints one line of counts and nothing else (no token, key, key id or row id): `total`, `already_current`, `updated` (`would_update` with `--dry-run`, which writes nothing), `skipped_changed` and `unreadable`. A row is written only while it still holds the value that was read, so a credential a user saves during the run is never overwritten; such a row counts as `skipped_changed`, and a second run picks up what is left. `updatedAt` of a row is not changed. The script can be repeated at any time. Exit codes: `0` done, `1` at least one row could not be read (`unreadable`, left untouched, for example a value under a key that is no longer listed) or the database failed, `2` not run because `CREDENTIAL_KEY` is not set or an argument is unknown.
+It prints one line of counts and nothing else (no token, key, key id or row id): `total`, `already_current`, `updated` (`would_update` with `--dry-run`, which writes nothing), `skipped_changed` and `unreadable`. A row is written only while it still holds the value that was read, so a credential a user saves during the run is never overwritten; such a row counts as `skipped_changed`, and a second run picks up what is left. `updatedAt` of a row is not changed. Rows deleted while it runs do not stop it. The script can be repeated at any time. Exit codes: `0` done, `1` at least one row could not be read (`unreadable`, left untouched, for example a value under a key that is no longer listed) or the database failed, `2` not run because `CREDENTIAL_KEY` is not set or an argument is unknown.
+
+**Rows that stay `unreadable`.** Such a row was written under a key that is no longer listed (or was damaged), so its value is already lost and the script cannot bring it back. Either ask the user to enter the credential again in `/settings` (saving writes it under the current key), or delete the row. Then run the script again. Go on with the next step (removing a key from `CREDENTIAL_KEYS_OLD`, or changing `SESSION_SECRET`) only when it reports `unreadable=0` and `already_current` equal to `total`.
 
 **Changing `SESSION_SECRET` itself.** It also keys the known-device cookie of the sign-in lock, so a change makes returning browsers look new again, and it makes every old-format value unreadable. The order that loses nothing: first set `CREDENTIAL_KEY` and run the script until `already_current` equals `total` (no old-format value is left), and only then change `SESSION_SECRET`. A dump taken before the script ran holds old-format values and needs the old `SESSION_SECRET` to be restored.
 

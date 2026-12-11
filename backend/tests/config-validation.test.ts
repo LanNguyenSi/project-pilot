@@ -365,6 +365,10 @@ describe("optional credential keys (CREDENTIAL_KEY, CREDENTIAL_KEYS_OLD)", () =>
     { name: "a 31-byte base64 key", env: { CREDENTIAL_KEY: Buffer.alloc(31, 5).toString("base64") }, names: /CREDENTIAL_KEY/ },
     { name: "a 33-byte base64 key", env: { CREDENTIAL_KEY: Buffer.alloc(33, 5).toString("base64") }, names: /CREDENTIAL_KEY/ },
     { name: "free text", env: { CREDENTIAL_KEY: "not a key at all, really" }, names: /CREDENTIAL_KEY/ },
+    // The bytes are right: Node's base64 decoder skips the quotes, so only the
+    // character check turns this down (a quoted .env value that was pasted as is).
+    { name: "a correct base64 key in double quotes", env: { CREDENTIAL_KEY: `"${KEY_BASE64}"` }, names: /CREDENTIAL_KEY/ },
+    { name: "a correct base64 old key in double quotes", env: { CREDENTIAL_KEYS_OLD: `"${KEY_BASE64}"` }, names: /CREDENTIAL_KEYS_OLD entry 1/ },
     { name: "the second old entry", env: { CREDENTIAL_KEYS_OLD: `${OTHER_HEX},tooshort` }, names: /CREDENTIAL_KEYS_OLD entry 2/ },
     { name: "the current key repeated in the old list", env: { CREDENTIAL_KEY: KEY_HEX, CREDENTIAL_KEYS_OLD: KEY_BASE64 }, names: /CREDENTIAL_KEYS_OLD entry 1 repeats/ },
     { name: "an old key listed twice", env: { CREDENTIAL_KEYS_OLD: `${OTHER_HEX} ${OTHER_HEX.toUpperCase()}` }, names: /CREDENTIAL_KEYS_OLD entry 2 repeats/ },

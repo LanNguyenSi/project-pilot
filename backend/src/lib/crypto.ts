@@ -147,7 +147,9 @@ async function decryptLegacy(parts: string[]): Promise<string> {
   const iv = Buffer.from(ivHex!, "hex");
   const tag = Buffer.from(tagHex!, "hex");
 
-  const decipher = createDecipheriv(ALGORITHM, key, iv);
+  // authTagLength rejects a shortened tag, which GCM would otherwise accept.
+  // Values written by earlier releases carry the full 16-byte tag.
+  const decipher = createDecipheriv(ALGORITHM, key, iv, { authTagLength: AUTH_TAG_LENGTH });
   decipher.setAuthTag(tag);
 
   let decrypted = decipher.update(ciphertext!, "hex", "utf8");
@@ -156,8 +158,18 @@ async function decryptLegacy(parts: string[]): Promise<string> {
   return decrypted;
 }
 
+// Node reads hex up to the first character it does not know and ignores the
+// rest, so a value with something appended would decrypt. Each part is checked
+// whole, with its fixed length (the ciphertext only has to be whole bytes).
+const V2_IV_HEX = new RegExp(`^[0-9a-fA-F]{${IV_LENGTH * 2}}$`);
+const V2_TAG_HEX = new RegExp(`^[0-9a-fA-F]{${AUTH_TAG_LENGTH * 2}}$`);
+const V2_CIPHERTEXT_HEX = /^(?:[0-9a-fA-F]{2})*$/;
+
 function decryptV2(parts: string[]): string {
   const [, keyId, ivHex, tagHex, ciphertext] = parts;
+  if (!V2_IV_HEX.test(ivHex!) || !V2_TAG_HEX.test(tagHex!) || !V2_CIPHERTEXT_HEX.test(ciphertext!)) {
+    throw new Error("Invalid encrypted format");
+  }
   // The key is chosen by its id alone. A value is never tried against the
   // other keys, which would hide a misconfiguration and let a changed id
   // succeed under a key the value was not written for.

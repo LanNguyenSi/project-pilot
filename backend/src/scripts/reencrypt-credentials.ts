@@ -4,10 +4,12 @@
 //   docker compose -f docker-compose.prod.yml exec backend \
 //     node dist/scripts/reencrypt-credentials.js [--dry-run]
 //
-// Every value that is not a v2 value under the current key is decrypted and
+// Every value is decrypted. One that is not a v2 value under the current key is
 // written back under it: legacy values, and v2 values under an older key that
-// is still listed in CREDENTIAL_KEYS_OLD. Nothing here runs at startup or in a
-// deploy. The output is counts only: never a token, a key, a key id or a row id.
+// is still listed in CREDENTIAL_KEYS_OLD. A value that does not decrypt, under
+// any key, is counted as unreadable and left alone. Nothing here runs at
+// startup or in a deploy. The output is counts only: never a token, a key, a
+// key id or a row id.
 //
 // Exit codes: 0 done, 1 a row could not be read or the database failed,
 // 2 not run (CREDENTIAL_KEY missing, or an unknown argument).
@@ -35,28 +37,35 @@ export async function reencryptAll(dryRun: boolean): Promise<ReencryptCounts> {
     unreadable: 0,
   };
 
-  let cursor: string | undefined;
+  // Pages are cut by value (`id > lastId`), not by a cursor row: a row deleted
+  // while the script runs must not end the run early, which a cursor on a
+  // vanished row would do. The filter and the sort use the same column.
+  let lastId: string | undefined;
   for (;;) {
     const rows = await prisma.serviceCredential.findMany({
       select: { id: true, token: true, updatedAt: true },
       orderBy: { id: "asc" },
       take: PAGE_SIZE,
-      ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
+      ...(lastId === undefined ? {} : { where: { id: { gt: lastId } } }),
     });
     if (rows.length === 0) break;
 
     for (const row of rows) {
       counts.total++;
-      if (isUnderCurrentKey(row.token)) {
-        counts.alreadyCurrent++;
-        continue;
-      }
 
+      // Every row is read, the ones under the current key too: a value that
+      // carries the current key id but does not decrypt is damaged, and
+      // counting it as current would hide it.
       let plaintext: string;
       try {
         plaintext = await decrypt(row.token);
       } catch {
         counts.unreadable++;
+        continue;
+      }
+
+      if (isUnderCurrentKey(row.token)) {
+        counts.alreadyCurrent++;
         continue;
       }
 
@@ -78,7 +87,7 @@ export async function reencryptAll(dryRun: boolean): Promise<ReencryptCounts> {
       else counts.skippedChanged++;
     }
 
-    cursor = rows[rows.length - 1]!.id;
+    lastId = rows[rows.length - 1]!.id;
   }
 
   return counts;

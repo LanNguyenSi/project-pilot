@@ -57,7 +57,7 @@ third, separate trust domain with its own keys.
 - The MCP server (`mcp/`) reads its keys from its own environment and never
   reads the backend database or `SESSION_SECRET`.
 
-## Stored credentials: one key root
+## Stored credentials: two formats, one current key
 
 Two formats exist, told apart by their shape. The old format derives the
 key with scrypt over `config.SESSION_SECRET` and a per-ciphertext salt,
@@ -74,9 +74,15 @@ With `CREDENTIAL_KEY` set, `encrypt` writes `v2:keyId:iv:tag:ciphertext`
 under a key derived with HKDF from the 32 configured bytes, and binds the
 marker and the key id as additional authenticated data
 (`backend/src/lib/crypto.ts:138-139#"return current ? encryptV2(plaintext, current) : encryptLegacy(plaintext);"`).
-The key id is an HMAC fingerprint, not a plain hash, so it gives no offline
-test for a guessed key
-(`backend/src/lib/credential-keys.ts:61#"update(KEY_ID_LABEL)"`).
+The key id is an HMAC fingerprint of the key, not a plain hash. Anyone who
+holds a guessed key can compute its id and compare it with the id in a stored
+value, so the id confirms a guess; it tells nothing about a random 32-byte
+key, which is why the key must be random bytes and never a passphrase
+(`backend/src/lib/credential-keys.ts:63#"update(KEY_ID_LABEL)"`).
+A `v2` value is not bound to the user or the service it belongs to: whoever
+can write to the database can copy a value into another row, and it reads
+there. The additional authenticated data cover the marker and the key id only.
+This is accepted; the write access it needs already reaches every column.
 `decrypt` picks the key by the id in the value, from `CREDENTIAL_KEY` and the
 decrypt-only `CREDENTIAL_KEYS_OLD`, and never tries another key.
 The config schema requires `SESSION_SECRET` to be at least 16 characters
@@ -106,12 +112,12 @@ only decrypting reader
 
 For an old-format value, `decrypt` derives the key from the current secret,
 so a ciphertext written under the old one fails the GCM tag check and throws
-(`backend/src/lib/crypto.ts:154#"decrypted += decipher.final("`). The same
+(`backend/src/lib/crypto.ts:156#"decrypted += decipher.final("`). The same
 happens to a `v2` value whose key id is not configured, or whose bytes were
 changed. The operator-run script `reencrypt-credentials` moves every value
 under the current `CREDENTIAL_KEY` before the secret changes, which is the
 order that loses nothing
-(`backend/src/scripts/reencrypt-credentials.ts:50#"isUnderCurrentKey(row.token)"`).
+(`backend/src/scripts/reencrypt-credentials.ts:67#"isUnderCurrentKey(row.token)"`).
 `getCredential` catches that error and throws `CredentialUnreadableError`
 instead
 (`backend/src/services/credentials.ts:49-53#"throw new CredentialUnreadableError(service);"`),
