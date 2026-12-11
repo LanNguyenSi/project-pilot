@@ -3,7 +3,7 @@ type: invariant
 title: Credential and identity trust boundaries
 description: SESSION_SECRET is the default key material for stored service credentials unless the optional CREDENTIAL_KEY is set, and its only other reader is the HMAC key of the login known-device cookie; the GitHub access token is used for sign-in, forwarded once to the three module hosts and never stored; a failed module registration still signs the user in; the MCP server never touches the credential store.
 tags: [credentials, encryption, oauth, identity, mcp]
-timestamp: 2026-12-11T07:27:33Z
+timestamp: 2026-12-11T15:28:13Z
 sources:
   - backend/src/lib/crypto.ts
   - backend/src/lib/credential-keys.ts
@@ -156,8 +156,8 @@ credentials keep working, because neither decrypts the token
 (`backend/src/services/credentials.ts:56-59#"select: { id: true, service: true, label: true, updatedAt: true },"`,
 `backend/src/services/credentials.ts:64-66#"where: { userId_service: { userId, service } },"`).
 A new `PUT /api/credentials`, or a successful module registration on the next
-GitHub sign-in, overwrites the row with a ciphertext under the current
-secret. Sessions are unaffected, because they never involved the secret; the
+GitHub sign-in, overwrites the row with a ciphertext under the key in
+force (`CREDENTIAL_KEY` when set, otherwise the current `SESSION_SECRET`). Sessions are unaffected, because they never involved the secret; the
 known-device cookies stop exempting their browsers from the failed-login lock
 until the next successful sign-in sets a new one.
 
