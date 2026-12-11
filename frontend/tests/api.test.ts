@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { ApiError, apiFetch } from "../src/lib/api";
+import { ApiError, apiFetch, isSessionLost } from "../src/lib/api";
 
 // api.ts reads NEXT_PUBLIC_API_URL at module load time; we don't set it here,
 // so the module falls back to its documented default.
@@ -540,5 +540,56 @@ describe("ApiError", () => {
     expect(err.name).toBe("ApiError");
     expect(err).toBeInstanceOf(Error);
     expect(err).toBeInstanceOf(ApiError);
+  });
+});
+
+// isSessionLost is the whole lost-session decision of the six (app) pages,
+// so it is pinned here as one direct table over everything a page's catch
+// block can hold. The shapes apiFetch really throws (the requireAuth 401, a
+// passed-through upstream 403/502 carrying "401" in its text) are driven
+// through the entry in the last case and in the page table of
+// upstream-credential-rejected-502.test.tsx; the non-ApiError throws can
+// never come from apiFetch, which is why the rest is tested directly.
+// Regressions this table catches that no other test does: matching on the
+// text instead of the status (the "whose text carries 401" rows and the
+// plain-Error rows fail), or matching any error (the 429 row fails).
+describe("isSessionLost", () => {
+  const cases: [string, unknown, boolean][] = [
+    [
+      "401 with the requireAuth message",
+      new ApiError("Session expired", 401, { error: "unauthorized", message: "Session expired" }),
+      true,
+    ],
+    ["401 with the bare status fallback", new ApiError("API error: 401", 401, {}), true],
+    ["403 whose text carries 401", new ApiError("upstream 401 refused", 403, {}), false],
+    ["502 whose text carries 401", new ApiError("Forge API error: 401", 502, {}), false],
+    ["429 rate limit", new ApiError("Too many requests", 429, {}), false],
+    ["plain Error whose message carries 401", new Error("gateway reported 401"), false],
+    ["plain Error with a sign-out sentence", new Error("Session expired"), false],
+    ["non-Error thrown value", "401", false],
+    ["undefined (nothing thrown)", undefined, false],
+  ];
+  it.each(cases)("%s → %s", (_label, err, expected) => {
+    expect(isSessionLost(err)).toBe(expected);
+  });
+
+  it("fires through the entry: apiFetch keeps the 401 status of the requireAuth refusal", async () => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+    try {
+      fetchMock.mockResolvedValueOnce({
+        ok: false,
+        status: 401,
+        headers: new Headers(),
+        json: async () => ({ error: "unauthorized", message: "Session expired" }),
+      });
+      await apiFetch("/api/dashboard/summary");
+      throw new Error("expected apiFetch to reject");
+    } catch (err) {
+      expect(err).toBeInstanceOf(ApiError);
+      expect(isSessionLost(err)).toBe(true);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });

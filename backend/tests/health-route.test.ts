@@ -2,11 +2,15 @@
  * GET /api/health proves the schema, not just the connection: SELECT 1 alone
  * answers 200 against a database with no tables, so a deploy whose schema step
  * never ran looks healthy. The route reads the User table (the table every
- * schema creates, the others reference it) after the ping, reports the missing
- * table separately from a database that does not answer, and keeps the ok case
- * exactly as it was for the healthchecks that poll it.
+ * schema creates, the others reference it) after the ping. The answer itself
+ * only distinguishes ok from unavailable: the route is public, and naming the
+ * failing half in the body tells an anonymous caller whether the database is
+ * down or the schema step never ran. The reason (unreachable vs schema
+ * missing) goes to the server log as one line, without credentials or the
+ * connection URL. The status codes stay 200/503 so the Docker healthcheck,
+ * the relay gate and `make deploy` decide exactly as before.
  */
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("../src/config/index.js", () => ({
   config: {
@@ -42,18 +46,31 @@ function get() {
   return app.request("/api/health");
 }
 
+let warnSpy: ReturnType<typeof vi.spyOn>;
+
+/** The logged lines, each flattened to one string. */
+function loggedLines(): string[] {
+  return warnSpy.mock.calls.map((args: unknown[]) => args.map(String).join(" "));
+}
+
 beforeEach(() => {
   ping.mockReset();
   findUser.mockReset();
+  warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+});
+
+afterEach(() => {
+  warnSpy.mockRestore();
 });
 
 describe("GET /api/health", () => {
-  it("answers 200 ok/connected when the database answers and the table is there", async () => {
+  it("answers 200 with exactly {status:\"ok\"} when the database answers and the table is there", async () => {
     ping.mockResolvedValue([{ "?column?": 1 }]);
     findUser.mockResolvedValue(null);
     const res = await get();
     expect(res.status).toBe(200);
-    expect(await res.json()).toEqual({ status: "ok", db: "connected" });
+    expect(await res.json()).toEqual({ status: "ok" });
+    expect(warnSpy).not.toHaveBeenCalled();
   });
 
   it("proves the schema with a read of the User table only", async () => {
@@ -65,37 +82,79 @@ describe("GET /api/health", () => {
     expect(findUser).toHaveBeenCalledWith({ select: { id: true } });
   });
 
-  it("answers 503 disconnected when the database does not answer, without touching the table", async () => {
+  it("answers 503 with exactly {status:\"unavailable\"} when the database does not answer, without touching the table", async () => {
     ping.mockRejectedValue(new Error("Can't reach database server"));
     const res = await get();
     expect(res.status).toBe(503);
-    expect(await res.json()).toEqual({ status: "degraded", db: "disconnected" });
+    expect(await res.json()).toEqual({ status: "unavailable" });
     expect(findUser).not.toHaveBeenCalled();
   });
 
-  it("answers 503 schema_missing when the table is missing", async () => {
+  it("logs the unreachable reason as one line", async () => {
+    ping.mockRejectedValue(new Error("Can't reach database server"));
+    await get();
+    const lines = loggedLines();
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toMatch(/unreachable/);
+    expect(lines[0]).not.toMatch(/schema/);
+    expect(lines[0]).not.toContain("\n");
+  });
+
+  it("answers 503 unavailable and logs the schema reason when the table is missing", async () => {
     ping.mockResolvedValue([{ "?column?": 1 }]);
     findUser.mockRejectedValue(p2021);
     const res = await get();
     expect(res.status).toBe(503);
-    expect(await res.json()).toEqual({ status: "degraded", db: "schema_missing" });
+    expect(await res.json()).toEqual({ status: "unavailable" });
+    const lines = loggedLines();
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toMatch(/schema/);
+    expect(lines[0]).not.toContain("\n");
   });
 
-  it("keeps a non-P2021 failure on the table at disconnected, not schema_missing", async () => {
+  it("keeps a non-P2021 failure on the table at the unreachable reason, not schema", async () => {
     ping.mockResolvedValue([{ "?column?": 1 }]);
     findUser.mockRejectedValue(
       Object.assign(new Error("too many connections"), { code: "P2024" }),
     );
     const res = await get();
     expect(res.status).toBe(503);
-    expect(await res.json()).toEqual({ status: "degraded", db: "disconnected" });
+    expect(await res.json()).toEqual({ status: "unavailable" });
+    const lines = loggedLines();
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toMatch(/unreachable/);
+    expect(lines[0]).not.toMatch(/schema/);
   });
 
-  it("keeps a failure without a Prisma error code at disconnected", async () => {
+  it("keeps a failure without a Prisma error code at the unreachable reason", async () => {
     ping.mockResolvedValue([{ "?column?": 1 }]);
     findUser.mockRejectedValue(new Error("connection terminated"));
     const res = await get();
     expect(res.status).toBe(503);
-    expect(await res.json()).toEqual({ status: "degraded", db: "disconnected" });
+    expect(await res.json()).toEqual({ status: "unavailable" });
+    expect(loggedLines()[0]).toMatch(/unreachable/);
+  });
+
+  it("names no reason in the body: the two failures answer byte-identical JSON", async () => {
+    ping.mockRejectedValue(new Error("down"));
+    const unreachable = await get();
+    const unreachableBody = await unreachable.text();
+    ping.mockResolvedValue([{ "?column?": 1 }]);
+    findUser.mockRejectedValue(p2021);
+    const schema = await get();
+    expect(await schema.text()).toBe(unreachableBody);
+  });
+
+  it("keeps credentials and the connection URL out of both the body and the log", async () => {
+    const secret = new Error(
+      "Can't reach database server at db.internal:5432 (`postgresql://pilot:sup3rs3cret@db.internal:5432/pilot`)",
+    );
+    ping.mockRejectedValue(secret);
+    findUser.mockRejectedValue(secret);
+    const res = await get();
+    const body = await res.text();
+    expect(body).not.toMatch(/pilot|sup3rs3cret|db\.internal|postgresql/i);
+    const logged = loggedLines().join("\n");
+    expect(logged).not.toMatch(/pilot:|sup3rs3cret|db\.internal|postgresql/i);
   });
 });

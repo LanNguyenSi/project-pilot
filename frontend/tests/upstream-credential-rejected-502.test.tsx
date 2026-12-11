@@ -5,32 +5,47 @@
 // When the agent-tasks token expires or a deploy-panel key is revoked, the
 // upstream answers 401, and pilot's proxies answer 502 with a text that names
 // the service and Settings (see backend/src/services/agent-tasks-client.ts and
-// backend/src/routes/deploy.ts). Both pages here still carry the
-// `err.message.includes("401")` sign-out match, so this pins the pair:
+// backend/src/routes/deploy.ts). The pages read a lost session from the
+// ApiError's status via isSessionLost (frontend/src/lib/api.ts), never from
+// the message text, so this pins the pair:
 //
 //   - upstream credential refused (502)  → banner with the Settings text, no redirect
 //   - pilot's own session refused (401)  → redirect to /login (the reader works)
 //
 // An upstream 403 is a different refusal (a valid token that may not do this
 // action), so the proxy keeps the 403 and answers the service's reason, e.g.
-// "Agent Tasks refused this action: Agents cannot trigger sync". It carries
-// no "401" either, so it must show as text and never redirect.
+// "Agent Tasks refused this action: Agents cannot trigger sync". It must
+// never redirect either, not even when its text happens to mention "401".
 //
-// Rendered over the real apiFetch with a stubbed fetch, because the pages
-// branch on the text apiFetch produces: an error text carrying "401" would
-// redirect, so the mapping is only safe together with the text that replaces it.
+// Rendered over the real apiFetch with a stubbed fetch, because that is the
+// entry the pages' catch blocks read from: the 401 must survive apiFetch with
+// its status, and a passed-through upstream text must not gain one.
+//
+// The second half is the status-vs-text split as a table over the pages: a
+// 401 with a human message ("Session expired") redirects on every page; a
+// 403 or a 502 whose text carries "401" shows the text and never redirects.
+// /dashboard runs its own 401 and 502-with-"401" cases in
+// dashboard-summary-error.test.tsx, so the table here covers the five other
+// pages of the (app) group over this file's existing harness.
 import "@testing-library/jest-dom/vitest";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, render, screen } from "@testing-library/react";
 
 const push = vi.fn();
 const router = { push };
-vi.mock("next/navigation", () => ({ useRouter: () => router }));
+// tasks/[projectId] and its create page read the route segment via useParams.
+vi.mock("next/navigation", () => ({
+  useRouter: () => router,
+  useParams: () => ({ projectId: "p1" }),
+}));
 vi.mock("@/components/deploys/InstallRelayWizard", () => ({ InstallRelayWizard: () => null }));
 
 import { ToastProvider } from "@/components/ui/Toast";
-import TasksPage from "@/app/(app)/tasks/page";
 import DeploysPage from "@/app/(app)/deploys/page";
+import ForgePage from "@/app/(app)/forge/page";
+import TasksPage from "@/app/(app)/tasks/page";
+import ProjectTasksPage from "@/app/(app)/tasks/[projectId]/page";
+import CreateTaskPage from "@/app/(app)/tasks/[projectId]/create/page";
 
 const AGENT_TASKS_REJECTED =
   "Agent Tasks rejected your token. Check the Agent Tasks token in Settings.";
@@ -147,4 +162,49 @@ describe("/deploys with a refused deploy-panel key", () => {
 
     await vi.waitFor(() => expect(push).toHaveBeenCalledWith("/login"));
   });
+});
+
+// ── Session loss is read from the status, not the text ───────────────────
+//
+// One table over the five (app) pages whose file owns no other 401 case
+// (/dashboard drives the same pair through its real apiFetch in
+// dashboard-summary-error.test.tsx). Per page:
+//
+//   - pilot's own 401 with the human message of the requireAuth refusal
+//     ("Session expired": no "401" anywhere in the text the old match read,
+//     so every redirect row here fails on the old `includes("401")` code);
+//   - a 403 and a 502 whose text carries "401" (the shapes a proxy passes
+//     through: a forwarded upstream 403 reason, an upstream non-2xx whose
+//     own error text mentions 401) show the text and never redirect, which
+//     is the sign-out the old text match caused.
+const SESSION_LOST = { error: "unauthorized", message: "Session expired" };
+const TEXT_CARRYING_401 = "Upstream reported 401 Bad Gateway for the service";
+
+const sessionPages = [
+  { label: "/deploys", render: () => <DeploysPage /> },
+  { label: "/forge", render: () => <ForgePage /> },
+  { label: "/tasks", render: () => <TasksPage /> },
+  { label: "/tasks/[projectId]", render: () => <ProjectTasksPage /> },
+  { label: "/tasks/[projectId]/create", render: () => <CreateTaskPage /> },
+];
+
+describe.each(sessionPages)("session loss on $label", ({ render: renderPage }) => {
+  it("redirects to /login on a 401 whose body only carries a human message", async () => {
+    stubFetch(401, () => true, () => SESSION_LOST);
+    render(<ToastProvider>{renderPage()}</ToastProvider>);
+
+    await vi.waitFor(() => expect(push).toHaveBeenCalledWith("/login"));
+  });
+
+  it.each([403, 502])(
+    "shows a refused %i whose text carries 401 as the error and never redirects",
+    async (status) => {
+      stubFetch(status, () => true, () => ({ message: TEXT_CARRYING_401 }));
+      render(<ToastProvider>{renderPage()}</ToastProvider>);
+
+      expect(await screen.findByText(TEXT_CARRYING_401)).toBeInTheDocument();
+      expect(screen.getByRole("alert")).toHaveTextContent(TEXT_CARRYING_401);
+      expect(push).not.toHaveBeenCalled();
+    },
+  );
 });

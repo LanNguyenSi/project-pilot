@@ -58,7 +58,7 @@ describe("node-server adapter: JSON round trip", () => {
     const res = await fetch(`${running.url}/api/health`);
     expect(res.status).toBe(200);
     expect(res.headers.get("content-type")).toMatch(/application\/json/);
-    expect(await res.json()).toEqual({ status: "ok", db: "connected" });
+    expect(await res.json()).toEqual({ status: "ok" });
   });
 });
 

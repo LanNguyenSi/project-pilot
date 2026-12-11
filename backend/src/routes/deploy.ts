@@ -91,7 +91,7 @@ const DEPLOY_URL = config.DEPLOY_PANEL_URL;
  * `FORGE_KEY_REJECTED_MESSAGE` in forge.ts: the refusal is about that key,
  * never about the pilot session, so the status is rewritten to 502 and the
  * text names the service and Settings. Passing a 401 through would read as
- * "you are signed out" to the pages that redirect on a 401.
+ * "you are signed out" to the pages that redirect on a 401 status.
  */
 const DEPLOY_PANEL_KEY_REJECTED_MESSAGE =
   "Deploy Panel rejected your API key. Check the Deploy Panel API key in Settings.";
@@ -101,9 +101,9 @@ const DEPLOY_PANEL_KEY_REJECTED_MESSAGE =
  * API key itself is accepted, but deploy-panel would not let it do this
  * action. Saying "rejected your API key" here would contradict the list that
  * loaded with the same key seconds earlier, so the answer keeps the 403 (safe
- * to pass through: every frontend reader matches only "401") and names the
- * service. When the upstream body carries a human message it is forwarded
- * trimmed, because it is the actionable part ("Admin access required").
+ * to pass through: the frontend redirects only on an ApiError with status
+ * 401, never on the text) and names the service. When the upstream body
+ * carries a human message it is forwarded trimmed ("Admin access required").
  */
 const DEPLOY_PANEL_ACTION_REFUSED_MESSAGE =
   "Deploy Panel refused this action for your API key.";

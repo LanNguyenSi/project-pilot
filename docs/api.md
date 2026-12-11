@@ -84,7 +84,7 @@ Project and claimable-task counts come from agent-tasks; server, online-server, 
 
 ## Health
 
-- `GET /api/health` health check with DB status: `200 {"status":"ok","db":"connected"}` after `SELECT 1` and a read of the `User` table, `503 {"status":"degraded","db":"disconnected"}` when the database does not answer, `503 {"status":"degraded","db":"schema_missing"}` when it answers but the table is not there (no schema applied). The Docker healthcheck, the relay health gate and `make deploy` poll this route, so an unapplied schema is not a green deploy.
+- `GET /api/health` health check: `200 {"status":"ok"}` after `SELECT 1` and a read of the `User` table, `503 {"status":"unavailable"}` when the database does not answer or when it answers but the table is not there (no schema applied). The body carries no reason on purpose: the route is anonymous, and "database unreachable" versus "schema missing" tells a stranger which half of the deployment is down. The reason is logged on the backend as exactly one line (`[health] database unreachable` or `[health] database schema missing`), never including the caught error, so the log carries no credentials and no connection URL. The status codes are unchanged: the Docker healthcheck, the relay health gate and `make deploy` poll this route and decide on the status alone, so an unapplied schema is not a green deploy.
 
 ## Validation surface
 

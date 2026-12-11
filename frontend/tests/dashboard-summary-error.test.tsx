@@ -59,6 +59,11 @@ describe("dashboard summary load failure without earlier data", () => {
   it.each([
     ["an HTTP 500", () => respond(500, {})],
     ["a network error", () => Promise.reject(new TypeError("Failed to fetch"))],
+    // A refused status whose text mentions 401 must stay an error card: the
+    // redirect reads the ApiError's status, never the text, so a passed-
+    // through upstream mention cannot sign a signed-in user out.
+    ["a 403 whose text carries 401", () => respond(403, { message: "Upstream reported 401 Bad Gateway for the service" })],
+    ["a 502 whose text carries 401", () => respond(502, { message: "Upstream reported 401 Bad Gateway for the service" })],
   ])("shows the error card and no not-configured claim on %s", async (_name, make) => {
     fetchMock.mockImplementation(async () => (await make()));
     render(<DashboardPage />);

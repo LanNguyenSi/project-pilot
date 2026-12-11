@@ -7,7 +7,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
  * agent-tasks answers 401 { error: "unauthorized", message: "Invalid or
  * expired token" } for an expired token, and deploy-panel answers the same for
  * a revoked API key. If pilot passed that status through, the tasks and
- * deploys pages (which redirect on a message carrying "401") would send a
+ * deploys pages (which redirect on an ApiError with status 401) would send a
  * signed-in user to /login because a third-party token went stale. Both
  * proxies therefore map an upstream 401 to 502 with pilot's own text, naming
  * the service and Settings, like `FORGE_KEY_REJECTED_MESSAGE` does for a
@@ -17,7 +17,8 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
  * accepted but refused this action (agent-tasks answers every agent-token
  * project creation and GitHub sync with 403). Claiming a rejected token there
  * would contradict the list that just loaded with the same token, so the
- * proxies keep the 403 (safe: every frontend reader matches only "401") and
+ * proxies keep the 403 (safe: the frontend redirects only on an ApiError
+ * whose status is 401, never on the text) and
  * answer pilot's "refused this action" text, forwarding the upstream
  * body.message when it is a non-empty string.
  *
