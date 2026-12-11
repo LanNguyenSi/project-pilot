@@ -36,7 +36,23 @@ docker compose -f docker-compose.prod.yml exec backend node dist/scripts/reencry
 
 It prints one line of counts and nothing else (no token, key, key id or row id): `total`, `already_current`, `updated` (`would_update` with `--dry-run`, which writes nothing), `skipped_changed` and `unreadable`. A row is written only while it still holds the value that was read, so a credential a user saves during the run is never overwritten; such a row counts as `skipped_changed`, and a second run picks up what is left. `updatedAt` of a row is not changed. Rows deleted while it runs do not stop it. The script can be repeated at any time. Exit codes: `0` done, `1` at least one row could not be read (`unreadable`, left untouched, for example a value under a key that is no longer listed) or the database failed, `2` not run because `CREDENTIAL_KEY` is not set or an argument is unknown.
 
-**Rows that stay `unreadable`.** Such a row was written under a key that is no longer listed (or was damaged), so its value is already lost and the script cannot bring it back. Either ask the user to enter the credential again in `/settings` (saving writes it under the current key), or delete the row. Then run the script again. Go on with the next step (removing a key from `CREDENTIAL_KEYS_OLD`, or changing `SESSION_SECRET`) only when it reports `unreadable=0` and `already_current` equal to `total`.
+**Rows that stay `unreadable`.** Do not delete them first: most are recoverable. A row is unreadable for one of three reasons:
+
+1. It was written under an earlier `CREDENTIAL_KEY` that is not listed. Add that key to `CREDENTIAL_KEYS_OLD`, redeploy and run the script again.
+2. It is an old-format value and `SESSION_SECRET` was changed before the script had moved it. Set the old `SESSION_SECRET` back (keep `CREDENTIAL_KEY` set), redeploy, run the script again, then change the secret once more.
+3. The key or secret it needs no longer exists anywhere, or the value is damaged. Only then is it lost: the user enters the credential again in `/settings` (saving writes it under the current key), or you delete the row.
+
+An affected user sees the badge "Credential unreadable" for the service on the dashboard. This query lists every row with its format or key id, without the token, which shows the rows under a key you did not expect:
+
+```bash
+docker compose -f docker-compose.prod.yml exec -T db psql -U project_pilot -d project_pilot <<'SQL'
+SELECT "userId", service,
+       CASE WHEN token LIKE 'v2:%' THEN split_part(token, ':', 2) ELSE 'old format' END AS key_id
+FROM "ServiceCredential" ORDER BY key_id, "userId";
+SQL
+```
+
+Go on with the next step (removing a key from `CREDENTIAL_KEYS_OLD`, or changing `SESSION_SECRET`) only when the script reports `unreadable=0` and `already_current` equal to `total`.
 
 **Changing `SESSION_SECRET` itself.** It also keys the known-device cookie of the sign-in lock, so a change makes returning browsers look new again, and it makes every old-format value unreadable. The order that loses nothing: first set `CREDENTIAL_KEY` and run the script until `already_current` equals `total` (no old-format value is left), and only then change `SESSION_SECRET`. A dump taken before the script ran holds old-format values and needs the old `SESSION_SECRET` to be restored.
 
