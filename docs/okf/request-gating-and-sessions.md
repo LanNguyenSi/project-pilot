@@ -113,7 +113,7 @@ The two flows differ in the cookie's `SameSite` attribute:
   callback creates users without that lock.
 - The GitHub callback sets `SameSite=Lax`, because the browser reaches the
   frontend through a cross-site redirect chain that a Strict cookie would not
-  survive (`backend/src/routes/oauth.ts:219-230#"maxAge: SESSION_MAX_AGE,"`).
+  survive (`backend/src/routes/oauth.ts:227-238#"maxAge: SESSION_MAX_AGE,"`).
 
 Both cookies are `httpOnly`, and `Secure` only when `NODE_ENV` is
 `production`. The comment on the CSRF middleware names both settings, Strict for password

@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- **The dashboard says why a service refused you after GitHub sign-in.** When agent-tasks (or another module) answers the registration with `github_not_linked`, `registration_closed` or `forbidden_github_login`, the OAuth callback now redirects to `/dashboard?registration=<service>:<code>[,<service>:<code>]` and `/dashboard` shows an amber notice with fixed text per code (for `github_not_linked`: use the sign-in method you used there before, then connect GitHub in that service's settings). Only an exact allow-listed code is passed on; the service's `message`, any other body text and any other value in the parameter are never shown, the raw URL value is never rendered, and the redirect without a known reason stays `/dashboard`. No schema change and no operator step.
+
 ### Changed
 
 - README overview opens with the problem (three separate tools, one login and overview); the backend and frontend stack detail now lives in `docs/architecture.md`. Docs only, no operator step.
