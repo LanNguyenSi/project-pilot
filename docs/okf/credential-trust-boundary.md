@@ -89,10 +89,10 @@ The config schema requires `SESSION_SECRET` to be at least 16 characters
 (`backend/src/config/index.ts:7#"SESSION_SECRET: z.string().min(16),"`),
 and with `NODE_ENV=production` the backend also refuses to start on the
 placeholder values shipped in the example and compose templates
-(`backend/src/config/index.ts:63#"export const PLACEHOLDER_SESSION_SECRETS = ["`).
+(`backend/src/config/index.ts:64#"export const PLACEHOLDER_SESSION_SECRETS = ["`).
 Both new keys are validated at startup (length, characters, duplicates, and a
 placeholder key in production) with messages that never carry a value
-(`backend/src/config/index.ts:129#"keyring = buildKeyring(data.CREDENTIAL_KEY, data.CREDENTIAL_KEYS_OLD);"`).
+(`backend/src/config/index.ts:130#"keyring = buildKeyring(data.CREDENTIAL_KEY, data.CREDENTIAL_KEYS_OLD);"`).
 
 Despite its name, the value plays no part in sessions. A session token is 32
 random bytes (`backend/src/services/auth.ts:100-101#"randomBytes(32).toString("`),
@@ -188,9 +188,9 @@ The three target hosts come from `PROJECT_FORGE_URL`, `AGENT_TASKS_URL` and
 `DEPLOY_PANEL_URL`
 (`backend/src/services/module-registration.ts:17-21#"config.DEPLOY_PANEL_URL,"`),
 which default to the public opentriologue hosts
-(`backend/src/config/index.ts:56#"deploy-panel.opentriologue.ai"`). With
+(`backend/src/config/index.ts:57#"deploy-panel.opentriologue.ai"`). With
 `NODE_ENV=production` a missing or empty URL stops startup
-(`backend/src/config/index.ts:72#"const SERVICE_URL_KEYS = ["`), so these
+(`backend/src/config/index.ts:73#"const SERVICE_URL_KEYS = ["`), so these
 public defaults never receive tokens in production. These
 variables therefore decide who receives every signing-in user's GitHub token
 with the scopes above. A module error is mapped to a status code only,
@@ -203,7 +203,7 @@ The callback first looks the user up by `githubId`
 (`backend/src/routes/oauth.ts:127#"where: { githubId }"`). Only when that
 misses does it fall back to the primary verified email, which
 `fetchPrimaryVerifiedEmail` returns lower-cased or as null
-(`backend/src/services/github-oauth.ts:127-129#"match.email.toLowerCase()"`).
+(`backend/src/services/github-oauth.ts:137-139#"match.email.toLowerCase()"`).
 An email match is refused with `email_collision` when that row is already
 linked to a different `githubId` or is a password account without a
 `githubId`

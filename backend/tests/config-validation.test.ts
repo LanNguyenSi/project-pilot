@@ -421,3 +421,49 @@ describe("optional credential keys (CREDENTIAL_KEY, CREDENTIAL_KEYS_OLD)", () =>
     }
   });
 });
+
+// The keys the shipped example names, with the value it shows (commented
+// entries count: they are the documented form of an optional key). A value
+// here is one word, so prose that merely mentions a key (it carries spaces)
+// is not read as an entry.
+const ENV_EXAMPLE = readFileSync(join(__dirname, "..", ".env.example"), "utf8");
+const ENV_EXAMPLE_ENTRIES = new Map(
+  [...ENV_EXAMPLE.matchAll(/^\s*#?\s*([A-Z][A-Z0-9_]*)=(\S*)$/gm)].map(
+    (m) => [m[1] as string, m[2]!] as [string, string],
+  ),
+);
+
+// A key the backend reads but the example does not name is invisible to
+// whoever copies the file (that is how the OAuth and password-pool keys went
+// missing), and a key the example names that the schema does not know is a
+// typo that does nothing. The second case checks every key the example names
+// against the schema; the first checks only the five keys listed in it
+// (the ones that went missing), not every key the schema reads.
+describe("backend/.env.example and the config schema", () => {
+  it.each([
+    "GITHUB_CLIENT_ID",
+    "GITHUB_CLIENT_SECRET",
+    "BACKEND_URL",
+    "PASSWORD_HASH_WORKERS",
+    "PASSWORD_HASH_QUEUE_MAX",
+  ])("names %s", (key) => {
+    expect([...ENV_EXAMPLE_ENTRIES.keys()]).toContain(key);
+  });
+
+  it("names no key the config schema does not know", () => {
+    // The pool keys are checked with 1, the smallest accepted value: the
+    // example's 2 would exceed PASSWORD_HASH_WORKERS' bound on a single-core
+    // host, which is a machine limit, not a key problem.
+    const parsed = parseConfig(
+      envWith({
+        ...Object.fromEntries(ENV_EXAMPLE_ENTRIES),
+        PASSWORD_HASH_WORKERS: "1",
+        PASSWORD_HASH_QUEUE_MAX: "1",
+      }),
+    ) as unknown as Record<string, unknown>;
+    // parseConfig returns exactly the schema's keys, so a key it dropped is a
+    // key the schema does not have.
+    const unknown = [...ENV_EXAMPLE_ENTRIES.keys()].filter((key) => !(key in parsed));
+    expect(unknown).toEqual([]);
+  });
+});

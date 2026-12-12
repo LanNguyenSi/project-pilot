@@ -19,11 +19,13 @@
 #      read once and everything below uses the SQL copy, so a file that is rotated away,
 #      truncated or replaced meanwhile cannot change what is loaded. The SQL is checked
 #      too (completion marker, no transaction control statements),
-#   2. stops the backend service when it is running (it holds connections that would
-#      block the DROPs and writes rows while the schema is replaced),
+#   2. stops the backend service, running or not (it holds connections that would
+#      block the DROPs and writes rows while the schema is replaced); a backend that
+#      compose reports as restarting is missing from the running list yet comes back
+#      on its own and would do both again in the middle of the restore,
 #   3. takes a dump of the CURRENT state with scripts/backup.sh into BACKUP_DIR (rotation
 #      skipped), unless --no-pre-backup; a failure ends the run before anything is changed
-#      and the backend is started again,
+#      and the backend is started again when it had run or restarted,
 #   4. pipes `BEGIN;`, `DROP SCHEMA public CASCADE; CREATE SCHEMA public ...`, the SQL and,
 #      only when the whole SQL was read successfully, `COMMIT;` into psql with
 #      ON_ERROR_STOP=1. psql is not given --single-transaction because that commits at end
@@ -33,8 +35,9 @@
 #   5. re-applies the schema with `prisma db push` in a one-off backend container (the
 #      same step a deploy runs, WITHOUT --accept-data-loss), so a dump that predates a
 #      schema change gets the columns and tables the deployed code expects,
-#   6. starts the backend again, only after steps 4 and 5 succeeded. After a failure the
-#      backend stays stopped on purpose: look at the error first.
+#   6. starts the backend again, only after steps 4 and 5 succeeded and only when it ran
+#      or was restarting before the stop; one the operator had left stopped stays stopped.
+#      After a failure the backend stays stopped on purpose: look at the error first.
 #
 # A pre-restore dump of an (almost) empty database is below backup.sh's size floor and
 # fails validation: restore into a fresh database with --no-pre-backup.
@@ -44,14 +47,16 @@
 #                            the dev stack file docker-compose.yml of this checkout is refused
 #   BACKUP_DB_SERVICE        Postgres service (default: db)
 #   BACKUP_DIR               where the pre-restore dump goes (default: $HOME/project-pilot-backups)
-#   RESTORE_APP_SERVICE      service stopped during the restore (default: backend; empty = leave alone)
+#   RESTORE_APP_SERVICE      service stopped during the restore, whether compose reports it
+#                            as running or not (default: backend; empty = leave alone); it is
+#                            started again only when it ran or was restarting before
 #   RESTORE_SCHEMA_SERVICE   service whose image runs `prisma db push` after the restore
 #                            (default: backend; empty = skip, then run the schema step yourself
 #                            before the backend starts)
 #   PG_USER / PG_DB          database user and name (default: project_pilot / project_pilot)
 #
 # Exit codes:
-#   0  restored (schema applied, backend started)
+#   0  restored (schema applied; the backend is started again when it ran or was restarting)
 #   1  dump invalid or unreadable, the backend could not be stopped (nothing changed), or
 #      psql failed or the dump could not be read (not committed, database unchanged,
 #      backend left stopped)
@@ -157,23 +162,35 @@ if grep -q -i -E '^(BEGIN|START TRANSACTION|COMMIT|END|ROLLBACK|ABORT)[[:space:]
   exit 1
 fi
 
-stopped_app=0
-if [ -n "$APP_SERVICE" ] && grep -qx "$APP_SERVICE" <<< "$running"; then
+start_hint="docker compose -f $COMPOSE_FILE start $APP_SERVICE"
+
+# The service is stopped whatever compose currently reports about it: a backend
+# in a restart loop is missing from the `--status running` list, yet it holds
+# database connections and writes rows as soon as it comes back up, so
+# consulting that list alone could restore underneath a live process. Whether
+# it is started again follows what it did before: running or restarting is
+# started, a service the operator had left stopped stays stopped. The
+# restarting query is best effort: if compose cannot answer it, only the
+# running list decides, which is the conservative side (stays stopped).
+app_wanted=0
+if [ -n "$APP_SERVICE" ]; then
+  restarting="$("${DC[@]}" ps --status restarting --services 2>/dev/null)" || restarting=""
+  if grep -qx "$APP_SERVICE" <<< "$running" || grep -qx "$APP_SERVICE" <<< "$restarting"; then
+    app_wanted=1
+  fi
   echo "restore: stopping $APP_SERVICE"
   if ! "${DC[@]}" stop "$APP_SERVICE"; then
     echo "restore: could not stop $APP_SERVICE; nothing was changed" >&2
     exit 1
   fi
-  stopped_app=1
 fi
-start_hint="docker compose -f $COMPOSE_FILE start $APP_SERVICE"
 
 if [ "$pre_backup" -eq 1 ]; then
   echo "restore: backing up the current state first (scripts/backup.sh)"
   if ! BACKUP_COMPOSE_FILE="$COMPOSE_FILE" BACKUP_DB_SERVICE="$DB_SERVICE" PG_USER="$PG_USER" PG_DB="$PG_DB" \
     BACKUP_SKIP_ROTATION=1 "$SCRIPT_DIR/backup.sh"; then
     echo "restore: the pre-restore backup failed; nothing was changed. Fix it, or pass --no-pre-backup to restore without it" >&2
-    if [ "$stopped_app" -eq 1 ]; then
+    if [ "$app_wanted" -eq 1 ]; then
       echo "restore: starting $APP_SERVICE again"
       "${DC[@]}" start "$APP_SERVICE" || echo "restore: could not start $APP_SERVICE; run: $start_hint" >&2
     fi
@@ -189,7 +206,7 @@ if ! { printf 'BEGIN;\n%s\n' "$RESET_SQL"; cat "$tmp" && printf 'COMMIT;\n'; } \
   | "${DC[@]}" exec -T "$DB_SERVICE" psql -v ON_ERROR_STOP=1 -q \
     -U "$PG_USER" -d "$PG_DB" > /dev/null; then
   echo "restore: psql failed or the dump could not be read; nothing was committed, the database is unchanged" >&2
-  [ "$stopped_app" -eq 0 ] || echo "restore: $APP_SERVICE is still stopped; start it with: $start_hint" >&2
+  [ "$app_wanted" -eq 0 ] || echo "restore: $APP_SERVICE is still stopped; start it with: $start_hint" >&2
   exit 1
 fi
 
@@ -199,12 +216,12 @@ if [ -n "$SCHEMA_SERVICE" ]; then
   # that would drop data makes it fail instead of dropping anything.
   if ! "${DC[@]}" run --rm -T --no-deps -e HOME=/tmp "$SCHEMA_SERVICE" npx prisma db push --schema=prisma/schema.prisma --skip-generate; then
     echo "restore: the dump is restored, but the schema step (prisma db push in the $SCHEMA_SERVICE image) failed; see the output above (a dump taken from newer code than the deployed code is one example)." >&2
-    [ "$stopped_app" -eq 0 ] || echo "restore: $APP_SERVICE is still stopped; after fixing it run: $start_hint" >&2
+    [ "$app_wanted" -eq 0 ] || echo "restore: $APP_SERVICE is still stopped; after fixing it run: $start_hint" >&2
     exit 4
   fi
 fi
 
-if [ "$stopped_app" -eq 1 ]; then
+if [ "$app_wanted" -eq 1 ]; then
   echo "restore: starting $APP_SERVICE"
   if ! "${DC[@]}" start "$APP_SERVICE"; then
     echo "restore: the dump is restored, but $APP_SERVICE did not start; run: $start_hint" >&2
