@@ -23,10 +23,37 @@ const SERVICE_URLS: Record<ServiceName, string> = {
 const REGISTER_PATH = "/api/auth/register-from-project-pilot";
 const REQUEST_TIMEOUT_MS = 10_000;
 
+/**
+ * Refusal codes a module may send back in `{ error }`. Only these exact
+ * strings are ever passed on; anything else stays an opaque `http_<status>`.
+ */
+export const REGISTRATION_REASONS = [
+  "github_not_linked",
+  "registration_closed",
+  "forbidden_github_login",
+] as const;
+
+export type RegistrationReason = (typeof REGISTRATION_REASONS)[number];
+
 export interface ModuleRegistrationResult {
   service: ServiceName;
   ok: boolean;
   error?: string;
+  /** Known refusal code from the module; never a free-text field. */
+  reason?: RegistrationReason;
+}
+
+/** Read the module's refusal code defensively; null for anything not on the allow-list. */
+async function readRefusalReason(response: Response): Promise<RegistrationReason | null> {
+  try {
+    const body = (await response.json()) as { error?: unknown } | null;
+    const code = body?.error;
+    return (REGISTRATION_REASONS as readonly unknown[]).includes(code)
+      ? (code as RegistrationReason)
+      : null;
+  } catch {
+    return null;
+  }
 }
 
 interface RegisterResponseBody {
@@ -63,7 +90,14 @@ async function registerWithModule(
   if (!response.ok) {
     // Map the module's response to an actionable error code, but don't echo
     // any body that could contain the access-token or sensitive headers.
-    return { service, ok: false, error: `http_${response.status}` };
+    // The one thing taken from the body is an `error` code on the allow-list.
+    const reason = await readRefusalReason(response);
+    return {
+      service,
+      ok: false,
+      error: `http_${response.status}`,
+      ...(reason ? { reason } : {}),
+    };
   }
 
   let body: RegisterResponseBody;

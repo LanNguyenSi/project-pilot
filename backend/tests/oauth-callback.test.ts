@@ -42,6 +42,7 @@ import {
   fetchPrimaryVerifiedEmail,
 } from "../src/services/github-oauth.js";
 import { oauth } from "../src/routes/oauth.js";
+import { registerUserWithAllModules } from "../src/services/module-registration.js";
 
 const mockExchange = vi.mocked(exchangeCodeForToken);
 const mockFetchUser = vi.mocked(fetchGitHubUser);
@@ -318,5 +319,52 @@ describe("GET /oauth/github/callback", () => {
         data: expect.objectContaining({ email: "newcomer@example.com" }),
       }),
     );
+  });
+
+  it.each([
+    [
+      "one known refusal",
+      [{ service: "agent-tasks", ok: false, error: "http_409", reason: "github_not_linked" }],
+      "http://localhost:3000/dashboard?registration=agent-tasks:github_not_linked",
+    ],
+    [
+      "two known refusals, others succeeded",
+      [
+        { service: "project-forge", ok: true },
+        { service: "agent-tasks", ok: false, error: "http_409", reason: "github_not_linked" },
+        { service: "deploy-panel", ok: false, error: "http_403", reason: "registration_closed" },
+      ],
+      "http://localhost:3000/dashboard?registration=agent-tasks:github_not_linked,deploy-panel:registration_closed",
+    ],
+    [
+      "failure without a known reason",
+      [{ service: "agent-tasks", ok: false, error: "http_409" }],
+      "http://localhost:3000/dashboard",
+    ],
+    [
+      "all modules registered",
+      [{ service: "agent-tasks", ok: true }],
+      "http://localhost:3000/dashboard",
+    ],
+  ])("dashboard redirect after module registration: %s", async (_name, results, location) => {
+    mockExchange.mockResolvedValue({ access_token: "gh-tok", token_type: "bearer", scope: "repo" });
+    mockFetchUser.mockResolvedValue({
+      id: 42,
+      login: "fresh",
+      name: "Fresh User",
+      avatar_url: "https://gh/u",
+      email: null,
+    });
+    mockFetchEmail.mockResolvedValue(null);
+    mockUser.findUnique.mockResolvedValue(null);
+    mockUser.create.mockResolvedValue({ id: "new-user", githubId: "42", githubLogin: "fresh" });
+    vi.mocked(registerUserWithAllModules).mockResolvedValueOnce(
+      results as Awaited<ReturnType<typeof registerUserWithAllModules>>,
+    );
+
+    const res = await callback("/github/callback?code=abc&state=xyz", "oauth_state=xyz");
+
+    expect(res.status).toBe(302);
+    expect(res.headers.get("Location")).toBe(location);
   });
 });

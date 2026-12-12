@@ -162,4 +162,37 @@ describe("registerUserWithAllModules", () => {
     expect(forge?.error).toBe("http_500");
     expect(JSON.stringify(results)).not.toContain("gh-secret-token");
   });
+
+  describe("refusal reason from the module", () => {
+    function rawResponse(status: number, text: string): Response {
+      return new Response(text, { status });
+    }
+
+    it.each([
+      ["409 github_not_linked", () => jsonResponse(409, { error: "github_not_linked", message: "link GitHub" }), "http_409", "github_not_linked"],
+      ["403 registration_closed", () => jsonResponse(403, { error: "registration_closed" }), "http_403", "registration_closed"],
+      ["403 forbidden_github_login", () => jsonResponse(403, { error: "forbidden_github_login" }), "http_403", "forbidden_github_login"],
+      ["409 unknown code", () => jsonResponse(409, { error: "something_else", message: "x" }), "http_409", undefined],
+      ["409 non-string error", () => jsonResponse(409, { error: ["github_not_linked"] }), "http_409", undefined],
+      ["409 body is not JSON", () => rawResponse(409, "<html>conflict</html>"), "http_409", undefined],
+      ["409 body is JSON null", () => rawResponse(409, "null"), "http_409", undefined],
+      ["503 with an unrelated body", () => jsonResponse(503, { error: "upstream_unavailable" }), "http_503", undefined],
+      ["500 with an allow-listed code still keeps http_500", () => jsonResponse(500, { error: "registration_closed" }), "http_500", "registration_closed"],
+    ])("%s", async (_name, make, error, reason) => {
+      mockFetchResponses({
+        "project-forge": make(),
+        "agent-tasks": jsonResponse(200, { apiToken: "t", userId: "u", githubLogin: "lan" }),
+        "deploy-panel": jsonResponse(200, { apiToken: "t", userId: "u", githubLogin: "lan" }),
+      });
+
+      const results = await registerUserWithAllModules("u", "gh-secret-token", "lan");
+      const forge = results.find((r) => r.service === "project-forge");
+
+      expect(forge?.ok).toBe(false);
+      expect(forge?.error).toBe(error);
+      expect(forge?.reason).toBe(reason);
+      // The module's free-text message is never carried along.
+      expect(JSON.stringify(forge)).not.toContain("link GitHub");
+    });
+  });
 });

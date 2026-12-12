@@ -180,14 +180,14 @@ back (`backend/src/routes/oauth.ts:10-13#"API tokens which we then store encrypt
 2. The user row receives identity fields only, no token
    (`backend/src/routes/oauth.ts:170-176#"email: resolvedEmail,"`).
 3. `registerUserWithAllModules` gets the token
-   (`backend/src/routes/oauth.ts:195-199#"githubUser.login,"`) and posts it in
+   (`backend/src/routes/oauth.ts:197-201#"githubUser.login,"`) and posts it in
    the request body to `/api/auth/register-from-project-pilot`
    (`backend/src/services/module-registration.ts:23#"/api/auth/register-from-project-pilot"`)
    on all three modules in parallel
-   (`backend/src/services/module-registration.ts:97-99#"registerWithModule(service, SERVICE_URLS[service], userId, payload),"`).
+   (`backend/src/services/module-registration.ts:133#"registerWithModule(service, SERVICE_URLS[service], userId, payload),"`).
 4. Each module answers with its own `apiToken`, which is stored through
    `upsertCredential`
-   (`backend/src/services/module-registration.ts:80#"await upsertCredential(userId, service, body.apiToken"`).
+   (`backend/src/services/module-registration.ts:114#"await upsertCredential(userId, service, body.apiToken"`).
 
 The three target hosts come from `PROJECT_FORGE_URL`, `AGENT_TASKS_URL` and
 `DEPLOY_PANEL_URL`
@@ -200,7 +200,12 @@ public defaults never receive tokens in production. These
 variables therefore decide who receives every signing-in user's GitHub token
 with the scopes above. A module error is mapped to a status code only,
 without echoing the response body
-(`backend/src/services/module-registration.ts:63-66#"ok: false, error:"`).
+(`backend/src/services/module-registration.ts:98#"response.status"`).
+The one value taken from a refusal body is `error`, and only when it is exactly
+`github_not_linked`, `registration_closed` or `forbidden_github_login`; it
+reaches the dashboard as a `registration=<service>:<code>` query pair that the
+page renders only for a known service and code, and no module-supplied text
+is passed on.
 
 ### Identity matching
 
@@ -220,16 +225,16 @@ linked to a different `githubId` or is a password account without a
 unparsable body or a missing `apiToken` into an `ok: false` result, and the
 callback only logs the failed services. A thrown error from the orchestrator
 is caught and logged as well
-(`backend/src/routes/oauth.ts:201-209#"module registration orchestrator threw"`).
+(`backend/src/routes/oauth.ts:217#"module registration orchestrator threw"`).
 The session is created afterwards, whatever the registration outcome
-(`backend/src/routes/oauth.ts:212-214#"sessionToken = await createSession(user.id);"`).
+(`backend/src/routes/oauth.ts:222#"sessionToken = await createSession(user.id);"`).
 The `upsertCredential` call is the one step inside `registerWithModule`
 without its own error handling, so a database error there rejects the whole
 `Promise.all`; tokens already stored for the other modules stay stored, and
 the user is still signed in. A failed registration stores no new credential
 for that module and leaves an earlier one in place: every `ok: false` return
 comes before the only write
-(`backend/src/services/module-registration.ts:60-77#"no_token_in_response"`),
+(`backend/src/services/module-registration.ts:90-111#"no_token_in_response"`),
 and that write is an upsert keyed on user and service
 (`backend/src/services/credentials.ts:35-38#"update: { token: encrypted, label },"`).
 A user with no earlier credential for that module therefore has none until

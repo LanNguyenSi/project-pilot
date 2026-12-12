@@ -9,6 +9,7 @@ import { PageHeader } from "@/components/layout/PageHeader";
 import { useAuth } from "@/lib/auth-context";
 import { serviceState, type ServiceState } from "@/lib/service-state";
 import { serviceHintLists } from "@/lib/service-hints";
+import { registrationNotices } from "@/lib/registration-notices";
 
 interface ServiceStatus {
   configured: boolean;
@@ -42,6 +43,15 @@ export default function DashboardPage() {
   const [loadFailed, setLoadFailed] = useState(false);
   // Bumped by the retry button to restart the load and the 30 s poll.
   const [reloadKey, setReloadKey] = useState(0);
+  // Raw `registration` query value from the OAuth redirect. It is untrusted
+  // and only ever passed through registrationNotices. Read once on the client;
+  // the first render is the loading skeleton on server and client alike, so
+  // nothing derived from it reaches the server-rendered markup.
+  const [registrationRaw] = useState<string | null>(() =>
+    typeof window === "undefined"
+      ? null
+      : new URLSearchParams(window.location.search).get("registration"),
+  );
 
   useEffect(() => {
     let cancelled = false;
@@ -142,6 +152,8 @@ export default function DashboardPage() {
     { label: "Deploy Panel", state: deployState },
   ]);
 
+  const refusals = registrationNotices(registrationRaw);
+
   const stats: StatItem[] = [
     {
       label: "Projects",
@@ -182,6 +194,23 @@ export default function DashboardPage() {
         title="Dashboard"
         description={user ? `Welcome, ${user.name || user.email}` : "Welcome"}
       />
+
+      {/* A module refused the user during GitHub sign-in: fixed text per known
+          service and code, never the URL value itself. */}
+      {refusals.length > 0 && (
+        <Card className="border-accent-amber/50 p-4 mb-4" role="status">
+          <p className="text-sm font-medium text-accent-amber">
+            GitHub sign-in worked, but a service did not register you.
+          </p>
+          <ul className="mt-1 space-y-1">
+            {refusals.map((n) => (
+              <li key={`${n.label}:${n.message}`} className="text-sm text-accent-amber">
+                {n.label}: {n.message}
+              </li>
+            ))}
+          </ul>
+        </Card>
+      )}
 
       {/* A refresh failed after an earlier success: the cards below are the
           last good data, so say that they may be out of date. */}

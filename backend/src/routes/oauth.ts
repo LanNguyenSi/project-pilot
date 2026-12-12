@@ -192,6 +192,7 @@ oauth.get("/github/callback", async (c) => {
   // — if a module is down we still sign the user in. The /settings UI can
   // retry per-module later. The access-token is used here once and then
   // discarded (never persisted in project-pilot).
+  let registrationParam = "";
   try {
     const results = await registerUserWithAllModules(
       user.id,
@@ -204,6 +205,13 @@ oauth.get("/github/callback", async (c) => {
         `[oauth] module registration partial: user=${user.id} failed=${failed.join(",")}`,
       );
     }
+    // Known refusal codes travel to the dashboard as `<service>:<code>` pairs.
+    // Both halves come from fixed lists (service names, the reason allow-list),
+    // so no module-supplied text reaches the URL.
+    registrationParam = results
+      .filter((r) => r.reason)
+      .map((r) => `${r.service}:${r.reason}`)
+      .join(",");
   } catch (err) {
     // Registration orchestrator shouldn't throw — this is defensive.
     console.error("module registration orchestrator threw:", (err as Error).message);
@@ -230,7 +238,10 @@ oauth.get("/github/callback", async (c) => {
     maxAge: SESSION_MAX_AGE,
   });
 
-  return c.redirect(`${config.FRONTEND_URL}/dashboard`);
+  const dashboardUrl = `${config.FRONTEND_URL}/dashboard`;
+  return c.redirect(
+    registrationParam ? `${dashboardUrl}?registration=${registrationParam}` : dashboardUrl,
+  );
 });
 
 export { oauth };
