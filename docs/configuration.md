@@ -12,7 +12,7 @@ The MCP server is a separate process and reads credentials from environment vari
 
 Stored service credentials are encrypted with AES-256-GCM in one of two formats, told apart by their shape:
 
-- **Old format**, `salt:iv:tag:ciphertext` (four hex parts): the key comes from `SESSION_SECRET`. This is what the backend writes while `CREDENTIAL_KEY` is unset or empty, and what every existing row looks like. Such a value is always read under `SESSION_SECRET`, whatever else is configured.
+- **Old format**, `salt:iv:tag:ciphertext` (four hex parts): the key comes from `SESSION_SECRET`. This is what the backend writes while `CREDENTIAL_KEY` is unset or empty, and what every existing row looks like. Such a value is always read under `SESSION_SECRET`, whatever else is configured. Each of its four parts must be whole hex of its fixed length (the ciphertext whole bytes); a damaged value is not readable and answers 409 `credential_unreadable`, like a damaged `v2` value.
 - **`v2`**, `v2:<key id>:<iv>:<tag>:<ciphertext>`: written once `CREDENTIAL_KEY` is set. The key id is a non-secret fingerprint of the key. A value is read with the key that carries its id (`CREDENTIAL_KEY` or an entry of `CREDENTIAL_KEYS_OLD`); no other key is tried. An id that is not configured, a wrong key and a damaged value all end as a stored credential that is not readable: requests answer 409 `credential_unreadable` and the user re-enters it in `/settings`, nothing else changes.
 
 Without the two new variables nothing differs from before. Setting them is the operator's choice, and nothing re-encrypts at start or in a deploy.

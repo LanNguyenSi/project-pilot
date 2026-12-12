@@ -139,8 +139,28 @@ export async function encrypt(plaintext: string): Promise<string> {
   return current ? encryptV2(plaintext, current) : encryptLegacy(plaintext);
 }
 
+// Node reads hex up to the first character it does not know and ignores the
+// rest, so a part with something appended would otherwise still decrypt, and
+// a short part would be read as whatever its leading bytes give. Every part
+// of both formats is checked whole before any parsing or key derivation: the
+// fixed-length parts at their full length (salt, iv and tag are 16, 12 and
+// 16 bytes, the sizes encrypt() writes and has written since the first
+// release), the ciphertext whole bytes.
+const SALT_HEX = new RegExp(`^[0-9a-fA-F]{${SALT_LENGTH * 2}}$`);
+const IV_HEX = new RegExp(`^[0-9a-fA-F]{${IV_LENGTH * 2}}$`);
+const TAG_HEX = new RegExp(`^[0-9a-fA-F]{${AUTH_TAG_LENGTH * 2}}$`);
+const CIPHERTEXT_HEX = /^(?:[0-9a-fA-F]{2})*$/;
+
 async function decryptLegacy(parts: string[]): Promise<string> {
   const [saltHex, ivHex, tagHex, ciphertext] = parts;
+  if (
+    !SALT_HEX.test(saltHex!) ||
+    !IV_HEX.test(ivHex!) ||
+    !TAG_HEX.test(tagHex!) ||
+    !CIPHERTEXT_HEX.test(ciphertext!)
+  ) {
+    throw new Error("Invalid encrypted format");
+  }
   const salt = Buffer.from(saltHex!, "hex");
   // Legacy values always read under SESSION_SECRET, whatever CREDENTIAL_KEY is.
   const key = await deriveKeyCached(config.SESSION_SECRET, salt);
@@ -158,16 +178,9 @@ async function decryptLegacy(parts: string[]): Promise<string> {
   return decrypted;
 }
 
-// Node reads hex up to the first character it does not know and ignores the
-// rest, so a value with something appended would decrypt. Each part is checked
-// whole, with its fixed length (the ciphertext only has to be whole bytes).
-const V2_IV_HEX = new RegExp(`^[0-9a-fA-F]{${IV_LENGTH * 2}}$`);
-const V2_TAG_HEX = new RegExp(`^[0-9a-fA-F]{${AUTH_TAG_LENGTH * 2}}$`);
-const V2_CIPHERTEXT_HEX = /^(?:[0-9a-fA-F]{2})*$/;
-
 function decryptV2(parts: string[]): string {
   const [, keyId, ivHex, tagHex, ciphertext] = parts;
-  if (!V2_IV_HEX.test(ivHex!) || !V2_TAG_HEX.test(tagHex!) || !V2_CIPHERTEXT_HEX.test(ciphertext!)) {
+  if (!IV_HEX.test(ivHex!) || !TAG_HEX.test(tagHex!) || !CIPHERTEXT_HEX.test(ciphertext!)) {
     throw new Error("Invalid encrypted format");
   }
   // The key is chosen by its id alone. A value is never tried against the

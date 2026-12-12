@@ -194,6 +194,16 @@ describe("reencrypt-credentials", () => {
         return parts.join(":");
       },
     },
+    {
+      // Trailing garbage after the ciphertext part of a legacy value: the
+      // hex parser used to stop at the first unknown character and drop the
+      // rest, so this row read and was rewritten instead of refused.
+      name: "a damaged legacy value",
+      bad: async () => {
+        const [salt, iv, tag, body] = (await seal("damaged-legacy", undefined)).split(":");
+        return `${salt}:${iv}:${tag}:${body}zz`;
+      },
+    },
   ])("exactly one unreadable row ($name) gives exit 1 and is not counted as current", async ({ bad }) => {
     await seedMixed();
     db.rows.push({ id: "d-bad", token: await bad(), updatedAt: STAMP });

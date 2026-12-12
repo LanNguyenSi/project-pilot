@@ -3,7 +3,7 @@ type: invariant
 title: Credential and identity trust boundaries
 description: SESSION_SECRET is the default key material for stored service credentials unless the optional CREDENTIAL_KEY is set, and its only other reader is the HMAC key of the login known-device cookie; the GitHub access token is used for sign-in, forwarded once to the three module hosts and never stored; a failed module registration still signs the user in; the MCP server never touches the credential store.
 tags: [credentials, encryption, oauth, identity, mcp]
-timestamp: 2026-12-12T09:34:06Z
+timestamp: 2026-12-12T14:16:51Z
 sources:
   - backend/src/lib/crypto.ts
   - backend/src/lib/credential-keys.ts
@@ -85,6 +85,14 @@ there. The additional authenticated data cover the marker and the key id only.
 This is accepted; the write access it needs already reaches every column.
 `decrypt` picks the key by the id in the value, from `CREDENTIAL_KEY` and the
 decrypt-only `CREDENTIAL_KEYS_OLD`, and never tries another key.
+Both formats are checked whole before any key is derived: salt, iv and tag
+must be exactly 32, 24 and 32 hex characters and the ciphertext whole hex
+bytes, otherwise `decrypt` throws "Invalid encrypted format"
+(`backend/src/lib/crypto.ts:154-162#"throw new Error("Invalid encrypted format");"`).
+Node's hex decoder stops at the first character it does not know, so without
+this a value with something appended, or a short part, would still decrypt.
+A damaged old-format value is therefore unreadable the same way a rotated one
+is (see below).
 The config schema requires `SESSION_SECRET` to be at least 16 characters
 (`backend/src/config/index.ts:7#"SESSION_SECRET: z.string().min(16),"`),
 and with `NODE_ENV=production` the backend also refuses to start on the
@@ -112,7 +120,7 @@ only decrypting reader
 
 For an old-format value, `decrypt` derives the key from the current secret,
 so a ciphertext written under the old one fails the GCM tag check and throws
-(`backend/src/lib/crypto.ts:156#"decrypted += decipher.final("`). The same
+(`backend/src/lib/crypto.ts:176#"decrypted += decipher.final("`). The same
 happens to a `v2` value whose key id is not configured, or whose bytes were
 changed. The operator-run script `reencrypt-credentials` moves every value
 under the current `CREDENTIAL_KEY` before the secret changes, which is the
@@ -205,7 +213,9 @@ The one value taken from a refusal body is `error`, and only when it is exactly
 `github_not_linked`, `registration_closed` or `forbidden_github_login`; it
 reaches the dashboard as a `registration=<service>:<code>` query pair that the
 page renders only for a known service and code, and no module-supplied text
-is passed on.
+is passed on
+(`backend/src/services/module-registration.ts:30-34#"] as const;"`,
+`backend/src/routes/oauth.ts:242-244#"dashboardUrl,"`).
 
 ### Identity matching
 
