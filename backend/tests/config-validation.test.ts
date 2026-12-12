@@ -436,7 +436,9 @@ const ENV_EXAMPLE_ENTRIES = new Map(
 // A key the backend reads but the example does not name is invisible to
 // whoever copies the file (that is how the OAuth and password-pool keys went
 // missing), and a key the example names that the schema does not know is a
-// typo that does nothing. Both directions fail here.
+// typo that does nothing. The second case checks every key the example names
+// against the schema; the first checks only the five keys listed in it
+// (the ones that went missing), not every key the schema reads.
 describe("backend/.env.example and the config schema", () => {
   it.each([
     "GITHUB_CLIENT_ID",

@@ -20,7 +20,8 @@ const configSchema = z.object({
     .default("development"),
   // GitHub OAuth App, optional so local dev + self-hosted users without an
   // OAuth App configured can still run project-pilot on email/password alone.
-  // When either is absent, the /api/oauth/github/* routes return 503.
+  // When either is absent, /api/oauth/github/start redirects to
+  // /auth/error?reason=not_configured and the callback returns 503.
   GITHUB_CLIENT_ID: z.string().optional(),
   GITHUB_CLIENT_SECRET: z.string().optional(),
   // Bootstrap switch for the very first password account. Default closed:

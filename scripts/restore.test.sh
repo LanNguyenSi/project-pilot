@@ -47,7 +47,8 @@ SQL="$WORKDIR/converted.sql"
 } > "$SQL"
 
 # Fake docker. FAKE_RUNNING lists the running services, FAKE_RESTARTING the ones compose
-# reports as restarting (a crash loop: not running, but coming back on its own).
+# reports as restarting (a crash loop: not running, but coming back on its own);
+# FAKE_PS_RESTARTING_FAIL=1 makes only that restarting query fail.
 # `exec ... pg_restore -f -` is the conversion (FAKE_CONVERT_MODE: good, nomarker,
 # txn:<statement>); `pg_restore -f /dev/null` is backup.sh's validation of the
 # pre-restore dump.
@@ -55,7 +56,7 @@ cat > "$FAKE_BIN/docker" <<EOF2
 #!/usr/bin/env bash
 echo "\$*" >> "\$FAKE_DOCKER_LOG"
 case "\$*" in
-  *" ps "*"--status restarting"*) printf '%s\n' \${FAKE_RESTARTING:-}; exit 0 ;;
+  *" ps "*"--status restarting"*) [ "\${FAKE_PS_RESTARTING_FAIL:-0}" = 1 ] && exit 1; printf '%s\n' \${FAKE_RESTARTING:-}; exit 0 ;;
   *" ps "*) [ "\${FAKE_PS_FAIL:-0}" = 1 ] && exit 1; printf '%s\n' \${FAKE_RUNNING:-backend db}; exit 0 ;;
   *" exec "*"pg_restore -f /dev/null"*) cat > /dev/null; exit 0 ;;
   *" exec "*"pg_restore -f -"*)
@@ -249,10 +250,14 @@ SCHEMA_CMD='run --rm -T --no-deps -e HOME=/tmp backend npx prisma db push --sche
   r2=$rc; h2=0; grep -q "still stopped" <<< "$out_text" && h2=1
   run_restore FAKE_RUNNING=db FAKE_PSQL_FAIL=1 -- --yes "$DUMP"
   r3=$rc; h3=0; grep -q "still stopped" <<< "$out_text" && h3=1
-  if [ "$r1" = 0 ] && [ "$s1" = 1 ] && [ "$r2" = 1 ] && [ "$h2" = 1 ] && [ "$r3" = 1 ] && [ "$h3" = 0 ]; then
-    pass "(j2) restarting backend: stopped and started again; a stopped one stays stopped and is not hinted at"
+  # the restarting query is best effort: when compose cannot answer it, the restore still
+  # succeeds and the running list alone decides (a running backend is stopped and started again)
+  run_restore FAKE_PS_RESTARTING_FAIL=1 -- --yes "$DUMP"
+  r4=$rc; s4=0; grep -q ' stop backend' "$FAKE_DOCKER_LOG" && grep -q ' start backend' "$FAKE_DOCKER_LOG" && s4=1
+  if [ "$r1" = 0 ] && [ "$s1" = 1 ] && [ "$r2" = 1 ] && [ "$h2" = 1 ] && [ "$r3" = 1 ] && [ "$h3" = 0 ] && [ "$r4" = 0 ] && [ "$s4" = 1 ]; then
+    pass "(j2) restarting backend: stopped and started again; a stopped one stays stopped and is not hinted at; a failing restarting query is not fatal"
   else
-    fail "(j2) restarting backend: $r1 $s1 $r2 $h2 $r3 $h3"
+    fail "(j2) restarting backend: $r1 $s1 $r2 $h2 $r3 $h3 $r4 $s4"
   fi
 }
 
@@ -301,6 +306,13 @@ SCHEMA_CMD='run --rm -T --no-deps -e HOME=/tmp backend npx prisma db push --sche
     pass "(m) failed pre-restore backup -> exit 3, nothing changed, backend started again"
   else
     fail "(m) pre-backup failure: rc=$rc"
+  fi
+  # a backend that was stopped beforehand stays stopped
+  run_restore FAKE_RUNNING=db FAKE_PGDUMP_FAIL=1 -- --yes "$DUMP"
+  if [ "$rc" -eq 3 ] && ! grep -q ' start backend' "$FAKE_DOCKER_LOG"; then
+    pass "(m) failed pre-restore backup with the backend stopped beforehand -> exit 3, not started"
+  else
+    fail "(m) pre-backup failure, backend was stopped: rc=$rc"
   fi
 }
 
@@ -352,6 +364,13 @@ SCHEMA_CMD='run --rm -T --no-deps -e HOME=/tmp backend npx prisma db push --sche
     pass "(q) schema step failure -> exit 4, backend left stopped, message names the step"
   else
     fail "(q) schema failure: rc=$rc"
+  fi
+  # a backend that was stopped beforehand gets no "still stopped" hint
+  run_restore FAKE_RUNNING=db FAKE_SCHEMA_FAIL=1 -- --yes "$DUMP"
+  if [ "$rc" -eq 4 ] && ! grep -q ' start backend' "$FAKE_DOCKER_LOG" && ! grep -q "still stopped" <<< "$out_text"; then
+    pass "(q) schema step failure with the backend stopped beforehand -> exit 4, no still-stopped hint"
+  else
+    fail "(q) schema failure, backend was stopped: rc=$rc"
   fi
 }
 

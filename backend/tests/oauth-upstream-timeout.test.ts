@@ -125,7 +125,10 @@ describe("GitHub OAuth upstream timeout", () => {
       budgets.has(signal as AbortSignal),
       `${url} carries a signal that AbortSignal.timeout() did not produce`,
     ).toBe(true);
+    // Bounded from both sides: long enough to be a real budget, short enough
+    // that a hung GitHub does not hold the callback open for minutes.
     expect(budgets.get(signal as AbortSignal)).toBeGreaterThanOrEqual(1000);
+    expect(budgets.get(signal as AbortSignal)).toBeLessThanOrEqual(30_000);
     timeoutSpy.mockRestore();
   });
 
