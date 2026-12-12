@@ -501,6 +501,7 @@ describe("crypto (AES-256-GCM)", () => {
       { name: "odd-length ciphertext", value: `${SALT}:${IV}:${TAG}:${CT}0` },
       { name: "short salt", value: `${SALT.slice(0, 30)}:${IV}:${TAG}:${CT}` },
       { name: "short iv", value: `${SALT}:${IV.slice(0, 22)}:${TAG}:${CT}` },
+      { name: "salt with hex characters prepended", value: `ab${SALT}:${IV}:${TAG}:${CT}` },
     ])("$name is refused as Invalid encrypted format", async ({ value }) => {
       expect(await decrypt(FIXTURE)).toBe("fixed");
       await expect(decrypt(value)).rejects.toThrow("Invalid encrypted format");
