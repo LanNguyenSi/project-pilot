@@ -46,13 +46,16 @@ SQL="$WORKDIR/converted.sql"
   printf -- '-- PostgreSQL database dump complete\n'
 } > "$SQL"
 
-# Fake docker. FAKE_RUNNING lists the running services. `exec ... pg_restore -f -` is the
-# conversion (FAKE_CONVERT_MODE: good, nomarker, txn:<statement>); `pg_restore -f /dev/null`
-# is backup.sh's validation of the pre-restore dump.
+# Fake docker. FAKE_RUNNING lists the running services, FAKE_RESTARTING the ones compose
+# reports as restarting (a crash loop: not running, but coming back on its own).
+# `exec ... pg_restore -f -` is the conversion (FAKE_CONVERT_MODE: good, nomarker,
+# txn:<statement>); `pg_restore -f /dev/null` is backup.sh's validation of the
+# pre-restore dump.
 cat > "$FAKE_BIN/docker" <<EOF2
 #!/usr/bin/env bash
 echo "\$*" >> "\$FAKE_DOCKER_LOG"
 case "\$*" in
+  *" ps "*"--status restarting"*) printf '%s\n' \${FAKE_RESTARTING:-}; exit 0 ;;
   *" ps "*) [ "\${FAKE_PS_FAIL:-0}" = 1 ] && exit 1; printf '%s\n' \${FAKE_RUNNING:-backend db}; exit 0 ;;
   *" exec "*"pg_restore -f /dev/null"*) cat > /dev/null; exit 0 ;;
   *" exec "*"pg_restore -f -"*)
@@ -230,10 +233,27 @@ SCHEMA_CMD='run --rm -T --no-deps -e HOME=/tmp backend npx prisma db push --sche
   fi
 }
 
-# (j) backend not running: no stop, no start, the schema step still runs
+# (j) backend stopped before the restore: stopped (a no-op), never started, schema step runs
 {
   run_restore FAKE_RUNNING=db -- --yes "$DUMP"
-  if [ "$rc" -eq 0 ] && ! grep -q -E ' (stop|start) ' "$FAKE_DOCKER_LOG" && grep -q " $SCHEMA_CMD" "$FAKE_DOCKER_LOG"; then pass "(j) backend not running: not stopped, not started"; else fail "(j) backend not running: rc=$rc"; fi
+  if [ "$rc" -eq 0 ] && grep -q ' stop backend' "$FAKE_DOCKER_LOG" && ! grep -q ' start backend' "$FAKE_DOCKER_LOG" && grep -q " $SCHEMA_CMD" "$FAKE_DOCKER_LOG"; then pass "(j) backend stopped beforehand: stopped, not started"; else fail "(j) backend not running: rc=$rc"; fi
+}
+
+# (j2) the restart state: a backend that compose reports as restarting (crash loop, so
+# missing from the running list) is stopped too and started again afterwards; on a failure
+# it gets the "still stopped" hint, a backend that was stopped before the restore does not
+{
+  run_restore FAKE_RUNNING=db FAKE_RESTARTING=backend -- --yes "$DUMP"
+  r1=$rc; s1=0; grep -q ' stop backend' "$FAKE_DOCKER_LOG" && grep -q ' start backend' "$FAKE_DOCKER_LOG" && s1=1
+  run_restore FAKE_RUNNING=db FAKE_RESTARTING=backend FAKE_PSQL_FAIL=1 -- --yes "$DUMP"
+  r2=$rc; h2=0; grep -q "still stopped" <<< "$out_text" && h2=1
+  run_restore FAKE_RUNNING=db FAKE_PSQL_FAIL=1 -- --yes "$DUMP"
+  r3=$rc; h3=0; grep -q "still stopped" <<< "$out_text" && h3=1
+  if [ "$r1" = 0 ] && [ "$s1" = 1 ] && [ "$r2" = 1 ] && [ "$h2" = 1 ] && [ "$r3" = 1 ] && [ "$h3" = 0 ]; then
+    pass "(j2) restarting backend: stopped and started again; a stopped one stays stopped and is not hinted at"
+  else
+    fail "(j2) restarting backend: $r1 $s1 $r2 $h2 $r3 $h3"
+  fi
 }
 
 # (k) RESTORE_APP_SERVICE: unset = backend, empty = left alone even when running, a name = that service

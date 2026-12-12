@@ -203,7 +203,7 @@ The callback first looks the user up by `githubId`
 (`backend/src/routes/oauth.ts:127#"where: { githubId }"`). Only when that
 misses does it fall back to the primary verified email, which
 `fetchPrimaryVerifiedEmail` returns lower-cased or as null
-(`backend/src/services/github-oauth.ts:127-129#"match.email.toLowerCase()"`).
+(`backend/src/services/github-oauth.ts:137-139#"match.email.toLowerCase()"`).
 An email match is refused with `email_collision` when that row is already
 linked to a different `githubId` or is a password account without a
 `githubId`

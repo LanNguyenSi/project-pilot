@@ -39,6 +39,13 @@ export interface OAuthConfig {
 // workflow files without it; project-forge publish creates a CI workflow).
 const OAUTH_SCOPES = "read:user user:email read:org repo workflow";
 
+// Every GitHub call is bounded, like the downstream-module calls
+// (services/downstream.ts): when GitHub stops answering, `fetch` rejects with
+// a TimeoutError DOMException instead of hanging the callback, and the
+// callback's existing catch turns that into the /auth/error redirect. Same
+// budget as the module-registration calls.
+const GITHUB_TIMEOUT_MS = 10_000;
+
 export function buildAuthorizationUrl(cfg: OAuthConfig, state: string): string {
   const params = new URLSearchParams({
     client_id: cfg.clientId,
@@ -65,6 +72,7 @@ export async function exchangeCodeForToken(
       code,
       redirect_uri: cfg.redirectUri,
     }),
+    signal: AbortSignal.timeout(GITHUB_TIMEOUT_MS),
   });
 
   if (!response.ok) {
@@ -84,6 +92,7 @@ export async function fetchGitHubUser(accessToken: string): Promise<GitHubUser> 
       Authorization: `Bearer ${accessToken}`,
       Accept: "application/vnd.github+json",
     },
+    signal: AbortSignal.timeout(GITHUB_TIMEOUT_MS),
   });
 
   if (!response.ok) {
@@ -118,6 +127,7 @@ export async function fetchPrimaryVerifiedEmail(
       Authorization: `Bearer ${accessToken}`,
       Accept: "application/vnd.github+json",
     },
+    signal: AbortSignal.timeout(GITHUB_TIMEOUT_MS),
   });
 
   if (!response.ok) {

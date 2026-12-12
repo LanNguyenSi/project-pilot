@@ -8,8 +8,11 @@ import { join } from "node:path";
 // bullets (routes, services, middleware, lib) are compared; the other bullets
 // describe single files or prose. A module name is a backticked lowercase
 // hyphenated word inside the bullet, which excludes the directory itself and
-// path names (they contain `/`), `413` (starts with a digit) and exported
-// identifiers like `zValidate` (carry upper case).
+// path names (they contain `/` or a dot), `413` (starts with a digit) and
+// exported identifiers like `zValidate` (carry upper case). A subdirectory of
+// one of those four (backend/src/lib/password-pool/) counts as a module of its
+// parent and is written with its trailing slash, so a reader sees it is a
+// directory rather than a module.
 
 const root = join(__dirname, "..", "..");
 
@@ -26,19 +29,34 @@ const mapSection = (): string[] => {
 
 const MODULE_NAME = /^[a-z][a-z0-9-]*$/;
 
-const documentedNames = (dir: string): string[] => {
-  const bullet = mapSection().find((l) => l.startsWith(`- \`backend/src/${dir}/\``));
+// The exact bullet of a directory. The closing backtick matters: without it
+// the prefix of `backend/src/lib/` would also match a `backend/src/lib/x/`
+// bullet and the wrong line would be compared.
+const bulletOf = (dir: string): string | undefined =>
+  mapSection().find((l) => l.startsWith(`- \`backend/src/${dir}/\``));
+
+const documentedEntries = (dir: string): string[] => {
+  const bullet = bulletOf(dir);
   expect(bullet, `the module map has no backend/src/${dir}/ bullet`).toBeDefined();
-  const names = (bullet!.match(/`([^`]+)`/g) ?? [])
-    .map((token) => token.slice(1, -1))
-    .filter((name) => MODULE_NAME.test(name));
-  return [...new Set(names)].sort();
+  return [...new Set((bullet!.match(/`([^`]+)`/g) ?? []).map((token) => token.slice(1, -1)))];
 };
 
-const onDiskNames = (dir: string): string[] =>
-  readdirSync(join(root, "backend", "src", dir))
-    .filter((file) => file.endsWith(".ts") && !file.endsWith(".test.ts"))
-    .map((file) => file.slice(0, -".ts".length))
+// Directory entries are the same name with a trailing slash.
+const documentedNames = (dir: string): string[] =>
+  [...new Set(documentedEntries(dir).map((entry) => entry.replace(/\/$/, "")))]
+    .filter((name) => MODULE_NAME.test(name))
+    .sort();
+
+const modulesOf = (dir: string): string[] =>
+  readdirSync(join(root, "backend", "src", dir), { withFileTypes: true })
+    .filter((entry) => entry.isDirectory() || (entry.isFile() && entry.name.endsWith(".ts") && !entry.name.endsWith(".test.ts")))
+    .map((entry) => (entry.isDirectory() ? entry.name : entry.name.slice(0, -".ts".length)))
+    .sort();
+
+const subdirectoriesOf = (dir: string): string[] =>
+  readdirSync(join(root, "backend", "src", dir), { withFileTypes: true })
+    .filter((entry) => entry.isDirectory())
+    .map((entry) => entry.name)
     .sort();
 
 describe("docs/architecture.md module map", () => {
@@ -52,11 +70,17 @@ describe("docs/architecture.md module map", () => {
   });
 
   for (const dir of DIRS) {
-    it(`names exactly the .ts modules of backend/src/${dir}/`, () => {
+    it(`names exactly the modules and subdirectories of backend/src/${dir}/`, () => {
       expect(
         documentedNames(dir),
         `backend/src/${dir}/: the module map and the directory disagree`,
-      ).toEqual(onDiskNames(dir));
+      ).toEqual(modulesOf(dir));
+      for (const sub of subdirectoriesOf(dir)) {
+        expect(
+          documentedEntries(dir),
+          `backend/src/${dir}/: ${sub}/ must be named as a directory, with its trailing slash`,
+        ).toContain(`${sub}/`);
+      }
     });
   }
 });
