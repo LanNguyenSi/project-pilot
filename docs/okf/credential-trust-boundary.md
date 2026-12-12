@@ -3,7 +3,7 @@ type: invariant
 title: Credential and identity trust boundaries
 description: SESSION_SECRET is the default key material for stored service credentials unless the optional CREDENTIAL_KEY is set, and its only other reader is the HMAC key of the login known-device cookie; the GitHub access token is used for sign-in, forwarded once to the three module hosts and never stored; a failed module registration still signs the user in; the MCP server never touches the credential store.
 tags: [credentials, encryption, oauth, identity, mcp]
-timestamp: 2026-12-11T15:28:13Z
+timestamp: 2026-12-12T09:34:06Z
 sources:
   - backend/src/lib/crypto.ts
   - backend/src/lib/credential-keys.ts
@@ -172,6 +172,11 @@ back (`backend/src/routes/oauth.ts:10-13#"API tokens which we then store encrypt
    (`backend/src/routes/oauth.ts:111-114#"fetchPrimaryVerifiedEmail(tokenResponse.access_token);"`).
    The token carries the scopes `read:user user:email read:org repo workflow`
    (`backend/src/services/github-oauth.ts:40#"read:user user:email read:org repo workflow"`).
+   Each of the three GitHub calls is bounded to 10 s
+   (`backend/src/services/github-oauth.ts:47#"const GITHUB_TIMEOUT_MS = 10_000;"`),
+   so a GitHub that stops answering ends in the `oauth_failed` redirect
+   instead of a hanging callback, with no token kept
+   (`backend/src/routes/oauth.ts:117#"reason=oauth_failed"`).
 2. The user row receives identity fields only, no token
    (`backend/src/routes/oauth.ts:170-176#"email: resolvedEmail,"`).
 3. `registerUserWithAllModules` gets the token
