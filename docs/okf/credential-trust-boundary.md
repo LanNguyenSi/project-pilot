@@ -112,7 +112,7 @@ only decrypting reader
 
 For an old-format value, `decrypt` derives the key from the current secret,
 so a ciphertext written under the old one fails the GCM tag check and throws
-(`backend/src/lib/crypto.ts:156#"decrypted += decipher.final("`). The same
+(`backend/src/lib/crypto.ts:176#"decrypted += decipher.final("`). The same
 happens to a `v2` value whose key id is not configured, or whose bytes were
 changed. The operator-run script `reencrypt-credentials` moves every value
 under the current `CREDENTIAL_KEY` before the secret changes, which is the

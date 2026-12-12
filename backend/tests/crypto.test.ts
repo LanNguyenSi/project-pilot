@@ -165,7 +165,9 @@ describe("crypto (AES-256-GCM)", () => {
     });
 
     it("rejects a legacy value whose tag was cut short", async () => {
-      // GCM would accept a prefix of the tag unless the tag length is pinned.
+      // A prefix of the tag is not whole hex at the full tag length, so the
+      // format check now refuses it before the tag length check is reached;
+      // the pinned authTagLength stays as the backstop behind that check.
       // The untampered value is a control, and the literal fixture below
       // ("decrypts a literal fixture written by the synchronous implementation")
       // proves a full-length tag from the earlier code still reads.
@@ -173,9 +175,7 @@ describe("crypto (AES-256-GCM)", () => {
       expect(await decrypt(enc)).toBe("secret data");
       const parts = enc.split(":");
       parts[2] = parts[2]!.slice(0, 16);
-      const err = await decrypt(parts.join(":")).then(() => null, (e: unknown) => e);
-      expect(err).toBeInstanceOf(Error);
-      expect((err as Error).message).not.toBe("Invalid encrypted format");
+      await expect(decrypt(parts.join(":"))).rejects.toThrow("Invalid encrypted format");
     });
 
     it("rejects when the ciphertext segment is tampered", async () => {
@@ -477,6 +477,33 @@ describe("crypto (AES-256-GCM)", () => {
       const body = cipher.update("no-aad", "utf8", "hex") + cipher.final("hex");
       const withoutAad = `v2:${KEY_A_ID}:${iv.toString("hex")}:${cipher.getAuthTag().toString("hex")}:${body}`;
       await expect(decrypt(withoutAad)).rejects.toThrow();
+    });
+  });
+
+  describe("legacy values that must be refused", () => {
+    // The same pinned fixture as in "decrypts a literal fixture written by
+    // the synchronous implementation": salt 32 hex chars (16 bytes), iv 24
+    // (12), tag 32 (16), a 5-byte ciphertext, plaintext "fixed". Every row
+    // starts from that value, which reads (the control in the test), and
+    // changes one part.
+    const FIXTURE =
+      "00112233445566778899aabbccddeeff:aabbccddeeff001122334455:" +
+      "e4f9b9195ec1ca039b65909ef3540e0b:cd5380e410";
+    const [SALT, IV, TAG, CT] = FIXTURE.split(":") as [string, string, string, string];
+    it.each([
+      // Node's hex parser stops at the first character it does not know and
+      // silently drops the rest, so an appended part read as if it were
+      // whole: each of these values decrypted before the whole-part checks.
+      { name: "salt with non-hex characters appended", value: `${SALT}zz:${IV}:${TAG}:${CT}` },
+      { name: "iv with non-hex characters appended", value: `${SALT}:${IV}zz:${TAG}:${CT}` },
+      { name: "tag with non-hex characters appended", value: `${SALT}:${IV}:${TAG}zz:${CT}` },
+      { name: "ciphertext with non-hex characters appended", value: `${SALT}:${IV}:${TAG}:${CT}zz` },
+      { name: "odd-length ciphertext", value: `${SALT}:${IV}:${TAG}:${CT}0` },
+      { name: "short salt", value: `${SALT.slice(0, 30)}:${IV}:${TAG}:${CT}` },
+      { name: "short iv", value: `${SALT}:${IV.slice(0, 22)}:${TAG}:${CT}` },
+    ])("$name is refused as Invalid encrypted format", async ({ value }) => {
+      expect(await decrypt(FIXTURE)).toBe("fixed");
+      await expect(decrypt(value)).rejects.toThrow("Invalid encrypted format");
     });
   });
 

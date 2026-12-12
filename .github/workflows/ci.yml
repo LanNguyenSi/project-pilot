@@ -282,6 +282,29 @@ jobs:
               if (!ok) throw new Error('pool compare rejected its own hash');
               await pool.closePasswordPool();
             })().catch((err) => { console.error(err); process.exit(1); });"
+      - name: Backend image ships the credential re-encryption script
+        env:
+          # The same dummies as the password pool step: the script's module
+          # graph loads the app config. `--help` is an unknown flag, so the
+          # script prints the usage line and exits 2 before any key or
+          # database access (the flags are checked first in main()).
+          DATABASE_URL: postgresql://ci:ci@db.invalid/ci
+          SESSION_SECRET: ci-image-proof-secret-0123456789
+        run: |
+          rc=0
+          out=$(docker run --rm --entrypoint node \
+            -e DATABASE_URL="$DATABASE_URL" -e SESSION_SECRET="$SESSION_SECRET" \
+            -e PROJECT_FORGE_URL=http://forge.invalid -e AGENT_TASKS_URL=http://tasks.invalid \
+            -e DEPLOY_PANEL_URL=http://deploy.invalid \
+            project-pilot-backend dist/scripts/reencrypt-credentials.js --help) || rc=$?
+          if [ "$rc" -ne 2 ]; then
+            echo "reencrypt-credentials --help exited $rc, expected 2 (unknown flag, before any key or database access)" >&2
+            exit 1
+          fi
+          if ! printf '%s\n' "$out" | grep -qxF "usage: reencrypt-credentials [--dry-run]"; then
+            echo "usage line missing from stdout: $out" >&2
+            exit 1
+          fi
       - name: Frontend image runs as node and carries its runtime files
         run: |
           img=project-pilot-frontend
