@@ -85,6 +85,14 @@ there. The additional authenticated data cover the marker and the key id only.
 This is accepted; the write access it needs already reaches every column.
 `decrypt` picks the key by the id in the value, from `CREDENTIAL_KEY` and the
 decrypt-only `CREDENTIAL_KEYS_OLD`, and never tries another key.
+Both formats are checked whole before any key is derived: salt, iv and tag
+must be exactly 32, 24 and 32 hex characters and the ciphertext whole hex
+bytes, otherwise `decrypt` throws "Invalid encrypted format"
+(`backend/src/lib/crypto.ts:154-162#"throw new Error("Invalid encrypted format");"`).
+Node's hex decoder stops at the first character it does not know, so without
+this a value with something appended, or a short part, would still decrypt.
+A damaged old-format value is therefore unreadable the same way a rotated one
+is (see below).
 The config schema requires `SESSION_SECRET` to be at least 16 characters
 (`backend/src/config/index.ts:7#"SESSION_SECRET: z.string().min(16),"`),
 and with `NODE_ENV=production` the backend also refuses to start on the
@@ -205,7 +213,9 @@ The one value taken from a refusal body is `error`, and only when it is exactly
 `github_not_linked`, `registration_closed` or `forbidden_github_login`; it
 reaches the dashboard as a `registration=<service>:<code>` query pair that the
 page renders only for a known service and code, and no module-supplied text
-is passed on.
+is passed on
+(`backend/src/services/module-registration.ts:30-34#"] as const;"`,
+`backend/src/routes/oauth.ts:242-244#"dashboardUrl,"`).
 
 ### Identity matching
 
