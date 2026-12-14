@@ -60,7 +60,13 @@ describe("dashboard registration notice", () => {
     expect(await screen.findByText(/Agent Tasks: Use the sign-in method you used there before/)).toBeInTheDocument();
     expect(screen.getByText(/did not register you/)).toBeInTheDocument();
     if (marker !== "Quick Actions") {
-      expect(screen.getByRole("alert")).toHaveTextContent(marker);
+      const alert = screen.getByRole("alert");
+      expect(alert).toHaveTextContent(marker);
+      // the error card comes first, the notice after it
+      const notice = screen.getByText(/did not register you/);
+      expect(alert.compareDocumentPosition(notice) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    } else {
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
     }
   });
 
