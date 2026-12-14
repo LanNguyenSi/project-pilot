@@ -13,7 +13,7 @@ jobs:
   backend:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v5.1.0
       - uses: actions/setup-node@v5
         with:
           node-version: 22
@@ -30,7 +30,7 @@ jobs:
     # routes/tasks.ts, routes/forge.ts) — see backend/vitest.config.ts for exact values.
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v5.1.0
       - uses: actions/setup-node@v5
         with:
           node-version: 22
@@ -50,7 +50,7 @@ jobs:
     # 134). See mcp/src/tools.ts and root package.json for context.
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v5.1.0
       - uses: actions/setup-node@v5
         with:
           node-version: 22
@@ -74,7 +74,7 @@ jobs:
     # mcp/vitest.config.ts for exact values.
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v5.1.0
       - uses: actions/setup-node@v5
         with:
           node-version: 22
@@ -84,7 +84,7 @@ jobs:
   frontend:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v5.1.0
       - uses: actions/setup-node@v5
         with:
           node-version: 22
@@ -115,7 +115,7 @@ jobs:
     # frontend/vitest.config.ts for exact values.
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v5.1.0
       - uses: actions/setup-node@v5
         with:
           node-version: 22
@@ -128,7 +128,7 @@ jobs:
     # and against a dev service publishing a port on all interfaces.
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v5.1.0
       - name: Dev and prod pgdata volumes differ, dev ports on loopback
         env:
           POSTGRES_PASSWORD: dummy
@@ -234,7 +234,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v5.1.0
       - name: Build backend and frontend images
         env:
           # Only needed so the compose file interpolates; the build reads none.
@@ -330,7 +330,7 @@ jobs:
     name: Backup scripts (shellcheck, stub tests)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v5.1.0
       - name: shellcheck
         run: shellcheck scripts/*.sh
       - name: backup.sh against a stubbed docker
@@ -359,7 +359,7 @@ jobs:
           --health-timeout 3s
           --health-retries 10
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v5.1.0
       - uses: actions/setup-node@v5
         with:
           node-version: 22
