@@ -31,6 +31,26 @@ interface DashboardData {
   };
 }
 
+/** A module refused the user during GitHub sign-in: fixed text per known
+ *  service and code, never the URL value itself. Renders nothing without one. */
+function RegistrationNotice({ refusals }: { refusals: ReturnType<typeof registrationNotices> }) {
+  if (refusals.length === 0) return null;
+  return (
+    <Card className="border-accent-amber/50 p-4 mb-4" role="status">
+      <p className="text-sm font-medium text-accent-amber">
+        GitHub sign-in worked, but a service did not register you.
+      </p>
+      <ul className="mt-1 space-y-1">
+        {refusals.map((n) => (
+          <li key={`${n.label}:${n.message}`} className="text-sm text-accent-amber">
+            {n.label}: {n.message}
+          </li>
+        ))}
+      </ul>
+    </Card>
+  );
+}
+
 export default function DashboardPage() {
   const router = useRouter();
   // Shared with the rest of the (app) shell via AuthContext (see AppShell),
@@ -105,6 +125,8 @@ export default function DashboardPage() {
     { label: "Deployments",    href: "/deploys",      icon: <Icon name="rocket" size={20} /> },
   ];
 
+  const refusals = registrationNotices(registrationRaw);
+
   // No data and the load failed: say so instead of reading the missing
   // summary as "not configured" for every service.
   if (!data && loadFailed) {
@@ -123,6 +145,7 @@ export default function DashboardPage() {
             Try again
           </Button>
         </Card>
+        <RegistrationNotice refusals={refusals} />
         <h2 className="text-section-title text-content-primary mb-4">Quick Actions</h2>
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
           {quickActions.map((a) => (
@@ -151,8 +174,6 @@ export default function DashboardPage() {
     { label: "Agent Tasks", state: tasksState },
     { label: "Deploy Panel", state: deployState },
   ]);
-
-  const refusals = registrationNotices(registrationRaw);
 
   const stats: StatItem[] = [
     {
@@ -195,22 +216,7 @@ export default function DashboardPage() {
         description={user ? `Welcome, ${user.name || user.email}` : "Welcome"}
       />
 
-      {/* A module refused the user during GitHub sign-in: fixed text per known
-          service and code, never the URL value itself. */}
-      {refusals.length > 0 && (
-        <Card className="border-accent-amber/50 p-4 mb-4" role="status">
-          <p className="text-sm font-medium text-accent-amber">
-            GitHub sign-in worked, but a service did not register you.
-          </p>
-          <ul className="mt-1 space-y-1">
-            {refusals.map((n) => (
-              <li key={`${n.label}:${n.message}`} className="text-sm text-accent-amber">
-                {n.label}: {n.message}
-              </li>
-            ))}
-          </ul>
-        </Card>
-      )}
+      <RegistrationNotice refusals={refusals} />
 
       {/* A refresh failed after an earlier success: the cards below are the
           last good data, so say that they may be out of date. */}
