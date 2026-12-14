@@ -27,11 +27,11 @@ const summary = {
   },
 };
 
+let fetchMock: ReturnType<typeof vi.fn>;
+
 beforeEach(() => {
-  vi.stubGlobal(
-    "fetch",
-    vi.fn().mockResolvedValue({ ok: true, status: 200, json: async () => summary }),
-  );
+  fetchMock = vi.fn().mockResolvedValue({ ok: true, status: 200, json: async () => summary });
+  vi.stubGlobal("fetch", fetchMock);
 });
 afterEach(() => {
   cleanup();
@@ -45,11 +45,29 @@ function openDashboard(search: string) {
 }
 
 describe("dashboard registration notice", () => {
-  it("shows the fixed text for a known service and code", async () => {
+  // Same notice whether the summary loads or the first load fails; on failure
+  // the error alert stays and the notice sits beside it. The failure shapes
+  // match dashboard-summary-error.test.tsx (real apiFetch over a stubbed fetch).
+  it.each([
+    ["the summary loads", () => ({ ok: true, status: 200, json: async () => summary }), "Quick Actions"],
+    ["the first load answers HTTP 500", () => ({ ok: false, status: 500, json: async () => ({}) }), "Could not load the service summary"],
+    ["the first load fails with a network error", () => Promise.reject(new TypeError("Failed to fetch")), "Could not load the service summary"],
+  ])("shows the fixed text for a known service and code when %s", async (_name, make, marker) => {
+    fetchMock.mockImplementation(async () => await make());
     openDashboard("?registration=agent-tasks:github_not_linked");
 
+    expect(await screen.findByText(marker)).toBeInTheDocument();
     expect(await screen.findByText(/Agent Tasks: Use the sign-in method you used there before/)).toBeInTheDocument();
     expect(screen.getByText(/did not register you/)).toBeInTheDocument();
+    if (marker !== "Quick Actions") {
+      const alert = screen.getByRole("alert");
+      expect(alert).toHaveTextContent(marker);
+      // the error card comes first, the notice after it
+      const notice = screen.getByText(/did not register you/);
+      expect(alert.compareDocumentPosition(notice) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    } else {
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    }
   });
 
   it("shows nothing for a forged value and never puts it in the page", async () => {
