@@ -24,6 +24,53 @@ const REGISTER_PATH = "/api/auth/register-from-project-pilot";
 const REQUEST_TIMEOUT_MS = 10_000;
 
 /**
+ * Hard ceiling on how many bytes of a module's response body we will buffer,
+ * counted from the stream as the bytes arrive — never trusted from
+ * Content-Length, which the module controls. A body larger than this is not
+ * read further and its stream is cancelled. A body of exactly this size is
+ * still accepted.
+ */
+const MAX_RESPONSE_BODY_BYTES = 64 * 1024;
+
+/** Sentinel returned by {@link readCappedBodyText} when the body exceeds the cap. */
+const OVER_LIMIT: unique symbol = Symbol("over-limit");
+
+/**
+ * Read a response body up to {@link MAX_RESPONSE_BODY_BYTES}, counting bytes as
+ * they arrive. Returns the decoded text, or {@link OVER_LIMIT} if the body runs
+ * past the cap (in which case the stream is cancelled and the rest is not read).
+ * Bytes are accumulated whole and decoded once, so a multi-byte character split
+ * across chunks still decodes. A read error (e.g. the request aborting mid
+ * body) propagates so callers handle it as they already do.
+ */
+async function readCappedBodyText(response: Response): Promise<string | typeof OVER_LIMIT> {
+  const reader = response.body?.getReader();
+  if (!reader) return "";
+
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    if (!value) continue;
+    total += value.byteLength;
+    if (total > MAX_RESPONSE_BODY_BYTES) {
+      await reader.cancel();
+      return OVER_LIMIT;
+    }
+    chunks.push(value);
+  }
+
+  const merged = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    merged.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return new TextDecoder().decode(merged);
+}
+
+/**
  * Refusal codes a module may send back in `{ error }`. Only these exact
  * strings are ever passed on; anything else stays an opaque `http_<status>`.
  */
@@ -46,7 +93,9 @@ export interface ModuleRegistrationResult {
 /** Read the module's refusal code defensively; null for anything not on the allow-list. */
 async function readRefusalReason(response: Response): Promise<RegistrationReason | null> {
   try {
-    const body = (await response.json()) as { error?: unknown } | null;
+    const text = await readCappedBodyText(response);
+    if (text === OVER_LIMIT) return null;
+    const body = JSON.parse(text) as { error?: unknown } | null;
     const code = body?.error;
     return (REGISTRATION_REASONS as readonly unknown[]).includes(code)
       ? (code as RegistrationReason)
@@ -102,7 +151,11 @@ async function registerWithModule(
 
   let body: RegisterResponseBody;
   try {
-    body = (await response.json()) as RegisterResponseBody;
+    const text = await readCappedBodyText(response);
+    if (text === OVER_LIMIT) {
+      return { service, ok: false, error: "invalid_response" };
+    }
+    body = JSON.parse(text) as RegisterResponseBody;
   } catch {
     return { service, ok: false, error: "invalid_response" };
   }
