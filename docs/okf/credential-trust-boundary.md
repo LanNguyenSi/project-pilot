@@ -235,8 +235,8 @@ linked to a different `githubId` or is a password account without a
 unparsable body, a body over 64 KiB or a missing `apiToken` into an
 `ok: false` result, and the callback only logs the failed services. The size
 is counted while the body arrives, and the read stops at the limit
-(`backend/src/services/module-registration.ts:33#"MAX_RESPONSE_BODY_BYTES"`). A thrown error from the orchestrator
-is caught and logged as well
+(`backend/src/services/module-registration.ts:33#"MAX_RESPONSE_BODY_BYTES"`).
+A thrown error from the orchestrator is caught and logged as well
 (`backend/src/routes/oauth.ts:217#"module registration orchestrator threw"`).
 The session is created afterwards, whatever the registration outcome
 (`backend/src/routes/oauth.ts:222#"sessionToken = await createSession(user.id);"`).

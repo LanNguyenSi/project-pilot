@@ -310,8 +310,9 @@ describe("bounded response body (64 KiB cap)", () => {
     expect(upsert).not.toHaveBeenCalledWith("u", "project-forge", "forge-tok", expect.anything());
   });
 
-  it("rejects a far-oversized success body (one huge chunk) without buffering it", async () => {
-    const forge = await forgeAgainst(() => streamResponse(200, [new Uint8Array(512 * 1024)]));
+  it("rejects a far-oversized success body whose start is already complete JSON", async () => {
+    const start = enc.encode(JSON.stringify({ apiToken: "forge-tok", userId: "u1", githubLogin: "lan" }));
+    const forge = await forgeAgainst(() => streamResponse(200, [start, new Uint8Array(512 * 1024).fill(32)]));
     expect(forge?.error).toBe("invalid_response");
     expect(upsert).toHaveBeenCalledTimes(2); // only the two healthy modules
   });
@@ -332,8 +333,9 @@ describe("bounded response body (64 KiB cap)", () => {
     expect(forge?.reason).toBeUndefined();
   });
 
-  it("drops the reason for a far-oversized refusal body", async () => {
-    const forge = await forgeAgainst(() => streamResponse(403, [new Uint8Array(128 * 1024)]));
+  it("drops the reason for a far-oversized refusal body whose start is already complete JSON", async () => {
+    const start = enc.encode(JSON.stringify({ error: "registration_closed" }));
+    const forge = await forgeAgainst(() => streamResponse(403, [start, new Uint8Array(128 * 1024).fill(32)]));
     expect(forge?.error).toBe("http_403");
     expect(forge?.reason).toBeUndefined();
   });
