@@ -3,7 +3,7 @@ type: invariant
 title: Credential and identity trust boundaries
 description: SESSION_SECRET is the default key material for stored service credentials unless the optional CREDENTIAL_KEY is set, and its only other reader is the HMAC key of the login known-device cookie; the GitHub access token is used for sign-in, forwarded once to the three module hosts and never stored; a failed module registration still signs the user in; the MCP server never touches the credential store.
 tags: [credentials, encryption, oauth, identity, mcp]
-timestamp: 2026-12-12T14:16:51Z
+timestamp: 2026-12-15T09:11:54Z
 sources:
   - backend/src/lib/crypto.ts
   - backend/src/lib/credential-keys.ts
@@ -192,10 +192,10 @@ back (`backend/src/routes/oauth.ts:10-13#"API tokens which we then store encrypt
    the request body to `/api/auth/register-from-project-pilot`
    (`backend/src/services/module-registration.ts:23#"/api/auth/register-from-project-pilot"`)
    on all three modules in parallel
-   (`backend/src/services/module-registration.ts:133#"registerWithModule(service, SERVICE_URLS[service], userId, payload),"`).
+   (`backend/src/services/module-registration.ts:186#"registerWithModule(service, SERVICE_URLS[service], userId, payload),"`).
 4. Each module answers with its own `apiToken`, which is stored through
    `upsertCredential`
-   (`backend/src/services/module-registration.ts:114#"await upsertCredential(userId, service, body.apiToken"`).
+   (`backend/src/services/module-registration.ts:167#"await upsertCredential(userId, service, body.apiToken"`).
 
 The three target hosts come from `PROJECT_FORGE_URL`, `AGENT_TASKS_URL` and
 `DEPLOY_PANEL_URL`
@@ -208,13 +208,13 @@ public defaults never receive tokens in production. These
 variables therefore decide who receives every signing-in user's GitHub token
 with the scopes above. A module error is mapped to a status code only,
 without echoing the response body
-(`backend/src/services/module-registration.ts:98#"response.status"`).
+(`backend/src/services/module-registration.ts:147#"response.status"`).
 The one value taken from a refusal body is `error`, and only when it is exactly
 `github_not_linked`, `registration_closed` or `forbidden_github_login`; it
 reaches the dashboard as a `registration=<service>:<code>` query pair that the
 page renders only for a known service and code, and no module-supplied text
 is passed on
-(`backend/src/services/module-registration.ts:30-34#"] as const;"`,
+(`backend/src/services/module-registration.ts:77-81#"] as const;"`,
 `backend/src/routes/oauth.ts:242-244#"dashboardUrl,"`).
 
 ### Identity matching
@@ -232,8 +232,10 @@ linked to a different `githubId` or is a password account without a
 ### Partial registration still signs the user in
 
 `registerWithModule` turns an unreachable host, a non-2xx answer, an
-unparsable body or a missing `apiToken` into an `ok: false` result, and the
-callback only logs the failed services. A thrown error from the orchestrator
+unparsable body, a body over 64 KiB or a missing `apiToken` into an
+`ok: false` result, and the callback only logs the failed services. The size
+is counted while the body arrives, and the read stops at the limit
+(`backend/src/services/module-registration.ts:33#"MAX_RESPONSE_BODY_BYTES"`). A thrown error from the orchestrator
 is caught and logged as well
 (`backend/src/routes/oauth.ts:217#"module registration orchestrator threw"`).
 The session is created afterwards, whatever the registration outcome
@@ -244,7 +246,7 @@ without its own error handling, so a database error there rejects the whole
 the user is still signed in. A failed registration stores no new credential
 for that module and leaves an earlier one in place: every `ok: false` return
 comes before the only write
-(`backend/src/services/module-registration.ts:90-111#"no_token_in_response"`),
+(`backend/src/services/module-registration.ts:139-164#"no_token_in_response"`),
 and that write is an upsert keyed on user and service
 (`backend/src/services/credentials.ts:35-38#"update: { token: encrypted, label },"`).
 A user with no earlier credential for that module therefore has none until
