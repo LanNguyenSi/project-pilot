@@ -1,4 +1,4 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi, beforeEach } from "vitest";
 import { Hono } from "hono";
 import { csrfProtection } from "../src/middleware/csrf.js";
 
@@ -117,5 +117,112 @@ describe("csrfProtection — unsafe methods with correct header (Guard B: allow 
       headers: { "x-requested-with": "XMLHttpRequest" },
     });
     expect(res.status).toBe(200);
+  });
+});
+
+/**
+ * CSRF is applied to POST /api/auth/sessions/revoke-others only by the prefix
+ * registration `app.use("/api/auth/*", csrfProtection)` in app.ts (the only
+ * CSRF registration whose path covers /api/auth/*). The unit tests above test
+ * the middleware against a toy app, so none of them can see that registration
+ * being deleted; auth-routes.test.ts drives the bare `auth` route with
+ * requireAuth mocked and no CSRF middleware mounted at all. This block drives
+ * the real `app` so removing that one line turns these tests red.
+ *
+ * It reuses the mock set that makes the real app importable under test
+ * (config, prisma, services/auth, rate-limit) exactly as body-limit.test.ts
+ * does. The CSRF middleware and requireAuth are NOT mocked: requireAuth runs
+ * for real and is fed an unexpired session through prisma.session.findUnique.
+ */
+vi.mock("../src/middleware/rate-limit.js", () => ({
+  rateLimit: () => (_c: unknown, next: () => Promise<void>) => next(),
+}));
+
+vi.mock("../src/lib/prisma.js", () => ({
+  prisma: {
+    user: { findUnique: vi.fn(), create: vi.fn(), update: vi.fn(), count: vi.fn() },
+    session: { create: vi.fn(), deleteMany: vi.fn(), findUnique: vi.fn() },
+    passwordReset: { findFirst: vi.fn(), create: vi.fn(), updateMany: vi.fn(), update: vi.fn() },
+    serviceCredential: { findUnique: vi.fn(), findMany: vi.fn(), upsert: vi.fn() },
+    $transaction: vi.fn(),
+  },
+}));
+
+vi.mock("../src/config/index.js", () => ({
+  config: {
+    NODE_ENV: "test",
+    SESSION_SECRET: "test-session-secret-must-be-32chars!!",
+    DATABASE_URL: "postgresql://test",
+    CORS_ORIGINS: "http://localhost:3000",
+    FRONTEND_URL: "http://localhost:3000",
+    BACKEND_URL: "http://localhost:3001",
+    PORT: 3001,
+    PROJECT_FORGE_URL: "https://forge.test",
+    AGENT_TASKS_URL: "https://agent-tasks.test",
+    DEPLOY_PANEL_URL: "https://deploy-panel.test",
+    ALLOW_FIRST_PASSWORD_ACCOUNT: false,
+  },
+  hasGitHubOAuthConfigured: false,
+}));
+
+vi.mock("../src/services/auth.js", () => ({
+  registerUser: vi.fn(),
+  loginUser: vi.fn(),
+  generateSessionToken: vi.fn(),
+  hashToken: vi.fn((t: string) => `hash_${t}`),
+  hashPassword: vi.fn(),
+  AuthError: class AuthError extends Error {
+    code = "x";
+  },
+}));
+
+import { app as realApp } from "../src/app.js";
+import { prisma } from "../src/lib/prisma.js";
+
+const mockSession = prisma.session as unknown as {
+  findUnique: ReturnType<typeof vi.fn>;
+  deleteMany: ReturnType<typeof vi.fn>;
+};
+
+const REVOKE_OTHERS = "/api/auth/sessions/revoke-others";
+const SESSION_COOKIE = "session=sometoken";
+
+describe("revoke-others is CSRF-protected through the real app (app.ts /api/auth/* registration)", () => {
+  beforeEach(() => {
+    mockSession.findUnique.mockReset();
+    mockSession.deleteMany.mockReset();
+    // An unexpired session, so requireAuth passes: the 403 below can only come
+    // from CSRF, and the 200 case proves the path and session are valid.
+    mockSession.findUnique.mockResolvedValue({
+      id: "sess-current",
+      userId: "u1",
+      expiresAt: new Date(Date.now() + 60_000),
+      user: { id: "u1", email: "u1@example.com", name: null },
+    });
+  });
+
+  it("valid session, no X-Requested-With → 403 csrf_failed and no session is deleted", async () => {
+    const res = await realApp.request(REVOKE_OTHERS, {
+      method: "POST",
+      headers: { Cookie: SESSION_COOKIE },
+    });
+    expect(res.status).toBe(403);
+    expect(((await res.json()) as { error: string }).error).toBe("csrf_failed");
+    expect(mockSession.deleteMany).not.toHaveBeenCalled();
+  });
+
+  it("same request with X-Requested-With: XMLHttpRequest → 200 { ok: true, revoked }", async () => {
+    // Two deleteMany calls: expired cleanup then live revoke; `revoked` is the
+    // count returned by the second call.
+    mockSession.deleteMany
+      .mockResolvedValueOnce({ count: 5 })
+      .mockResolvedValueOnce({ count: 2 });
+    const res = await realApp.request(REVOKE_OTHERS, {
+      method: "POST",
+      headers: { Cookie: SESSION_COOKIE, "x-requested-with": "XMLHttpRequest" },
+    });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ ok: true, revoked: 2 });
+    expect(mockSession.deleteMany).toHaveBeenCalledTimes(2);
   });
 });
