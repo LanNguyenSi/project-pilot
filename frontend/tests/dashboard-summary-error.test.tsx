@@ -261,6 +261,21 @@ describe("dashboard retry button in-progress state", () => {
     expect(screen.queryByText(/latest refresh failed/)).not.toBeInTheDocument();
   });
 
+  it("a retry that succeeds after a later poll failed still shows the data", async () => {
+    const poll = capturePoll();
+    const pending = deferred();
+    fetchMock
+      .mockResolvedValueOnce(respond(500, {}))
+      .mockImplementationOnce(() => pending.promise)
+      .mockResolvedValue(respond(500, {}));
+    render(<DashboardPage />);
+    fireEvent.click(await screen.findByRole("button", { name: "Try again" }));
+    await act(async () => poll.run());
+    await act(async () => pending.resolve(respond(200, summary)));
+    expect(screen.getByText("7")).toBeInTheDocument();
+    expect(screen.queryByText(/latest refresh failed/)).not.toBeInTheDocument();
+  });
+
   it("the 30 s poll never puts the button into the in-progress state", async () => {
     const poll = capturePoll();
     fetchMock.mockResolvedValue(respond(500, {})); // every load fails, card stays

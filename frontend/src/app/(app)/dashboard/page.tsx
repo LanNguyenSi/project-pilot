@@ -78,18 +78,19 @@ export default function DashboardPage() {
   useEffect(() => {
     let cancelled = false;
     // Loads can overlap (a retry and the poll). An answer is dropped once a
-    // load started after it has settled, so an old one never replaces newer
-    // data nor marks it stale.
+    // load started after it has brought data, so an old one never replaces
+    // newer figures nor marks them stale. A failed load overtakes nothing:
+    // figures that still arrive are better than the error card.
     let lastStarted = 0;
-    let lastSettled = 0;
+    let lastLoaded = 0;
 
     async function fetchDashboard() {
       const load = ++lastStarted;
-      const isCurrent = () => !cancelled && load > lastSettled;
+      const isCurrent = () => !cancelled && load > lastLoaded;
       try {
         const dashData = await apiFetch<DashboardData>("/api/dashboard/summary");
         if (isCurrent()) {
-          lastSettled = load;
+          lastLoaded = load;
           setData(dashData);
           setLoadFailed(false);
         }
@@ -97,7 +98,6 @@ export default function DashboardPage() {
         if (isSessionLost(err)) {
           router.push("/login");
         } else if (isCurrent()) {
-          lastSettled = load;
           // Keep any earlier data; the render below decides what to show.
           setLoadFailed(true);
         }
