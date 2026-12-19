@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { apiFetch, isSessionLost } from "@/lib/api";
@@ -61,8 +61,10 @@ export default function DashboardPage() {
   const [loading, setLoading] = useState(true);
   // True while the latest summary load failed (non-401). Cleared by the next success.
   const [loadFailed, setLoadFailed] = useState(false);
-  // Bumped by the retry button to restart the load and the 30 s poll.
-  const [reloadKey, setReloadKey] = useState(0);
+  // True only while a manual "Try again" is in flight; the 30 s poll never sets it.
+  const [retrying, setRetrying] = useState(false);
+  // The current effect run's loader, so "Try again" loads exactly as the poll does.
+  const loadRef = useRef<(() => Promise<void>) | null>(null);
   // Raw `registration` query value from the OAuth redirect. It is untrusted
   // and only ever passed through registrationNotices. Read once on the client;
   // the first render is the loading skeleton on server and client alike, so
@@ -75,18 +77,27 @@ export default function DashboardPage() {
 
   useEffect(() => {
     let cancelled = false;
+    // Loads can overlap (a retry and the poll). An answer is dropped once a
+    // load started after it has brought data, so an old one never replaces
+    // newer figures nor marks them stale. A failed load overtakes nothing:
+    // figures that still arrive are better than the error card.
+    let lastStarted = 0;
+    let lastLoaded = 0;
 
     async function fetchDashboard() {
+      const load = ++lastStarted;
+      const isCurrent = () => !cancelled && load > lastLoaded;
       try {
         const dashData = await apiFetch<DashboardData>("/api/dashboard/summary");
-        if (!cancelled) {
+        if (isCurrent()) {
+          lastLoaded = load;
           setData(dashData);
           setLoadFailed(false);
         }
       } catch (err) {
         if (isSessionLost(err)) {
           router.push("/login");
-        } else if (!cancelled) {
+        } else if (isCurrent()) {
           // Keep any earlier data; the render below decides what to show.
           setLoadFailed(true);
         }
@@ -95,10 +106,21 @@ export default function DashboardPage() {
       }
     }
 
+    loadRef.current = fetchDashboard;
     void fetchDashboard();
     const interval = setInterval(() => void fetchDashboard(), 30_000);
     return () => { cancelled = true; clearInterval(interval); };
-  }, [router, reloadKey]);
+  }, [router]);
+
+  // The button stays focusable while the retry runs (aria-disabled, not
+  // `disabled`), so a keyboard user keeps the focus on it when it settles. The
+  // state ends with the retry's own request, also when a poll settles first.
+  async function retry() {
+    if (retrying || !loadRef.current) return;
+    setRetrying(true);
+    await loadRef.current();
+    setRetrying(false);
+  }
 
   if (loading || authLoading) {
     return (
@@ -136,13 +158,19 @@ export default function DashboardPage() {
           title="Dashboard"
           description={user ? `Welcome, ${user.name || user.email}` : "Welcome"}
         />
-        <Card className="border-accent-red/50 p-4 mb-8" role="alert">
+        <Card className="border-accent-red/50 p-4 mb-8" role="alert" aria-atomic={false}>
           <p className="text-sm font-medium text-accent-red">Could not load the service summary</p>
           <p className="text-sm text-content-secondary mt-1">
             The dashboard retries every 30 seconds, or you can try again now.
           </p>
-          <Button variant="secondary" className="mt-3" onClick={() => setReloadKey((k) => k + 1)}>
-            Try again
+          <Button
+            variant="secondary"
+            className="mt-3"
+            onClick={() => void retry()}
+            aria-disabled={retrying || undefined}
+            aria-busy={retrying || undefined}
+          >
+            {retrying ? "Retrying..." : "Try again"}
           </Button>
         </Card>
         <RegistrationNotice refusals={refusals} />

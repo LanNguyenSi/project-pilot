@@ -65,6 +65,31 @@ function buttons(container: HTMLElement) {
   return Array.from(container.querySelectorAll("button"));
 }
 
+// Kinds of matching control that cannot take focus for a non-layout reason.
+// Each edge helper wraps its button so the control is unfocusable that way.
+function inertRef(el: HTMLButtonElement | null) {
+  if (el) el.setAttribute("inert", "");
+}
+function visHiddenRef(el: HTMLButtonElement | null) {
+  if (el) el.style.visibility = "hidden";
+}
+
+const UNFOCUSABLE_KINDS: Array<[string, (label: string) => ReactNode]> = [
+  ["disabled", (l) => <button key={l} disabled>{l}</button>],
+  ["disabled fieldset", (l) => <fieldset key={l} disabled><button>{l}</button></fieldset>],
+  ["inert", (l) => <button key={l} ref={inertRef}>{l}</button>],
+  ["visibility: hidden", (l) => <button key={l} ref={visHiddenRef}>{l}</button>],
+  ["closed <details>", (l) => <details key={l}><button>{l}</button></details>],
+  [
+    "open <details> inside a closed one",
+    (l) => <details key={l}><details open><button>{l}</button></details></details>,
+  ],
+];
+
+function btn(container: HTMLElement, text: string) {
+  return Array.from(container.querySelectorAll("button")).find((b) => b.textContent === text)!;
+}
+
 describe("focus trap with hidden focusable elements", () => {
   it("wraps Tab from the last visible element when the last focusable is hidden", () => {
     const { container } = render(
@@ -131,4 +156,87 @@ describe("focus trap with hidden focusable elements", () => {
     fireEvent.keyDown(document, { key: "Tab" });
     expect(document.activeElement).toBe(first);
   });
+
+  // AC2 and AC3: the fallback relaxes only the layout (client-rect) check, so a
+  // control that cannot take focus for a DOM reason must never come back through
+  // it. With every control unfocusable for kind %s the trap must swallow Tab
+  // rather than move focus onto an unfocusable control.
+  it.each(UNFOCUSABLE_KINDS)(
+    "swallows Tab when the only controls cannot take focus (%s)",
+    (_name, edge) => {
+      render(<Trap>{edge("edge-a")}{edge("edge-b")}</Trap>);
+      expect(fireEvent.keyDown(document, { key: "Tab" })).toBe(false);
+    },
+  );
+});
+
+// AC1, AC2: every non-layout reason a matching control cannot take focus,
+// driven through the same trap. The visible control sits between two edges that
+// are each unfocusable for the kind under test; the trap must treat the visible
+// control as both first and last focusable, and give it the initial focus.
+describe("focus trap skips controls that cannot take focus", () => {
+  it.each(UNFOCUSABLE_KINDS)(
+    "the visible control is the only focusable one when both edges are unfocusable for %s",
+    (_name, edge) => {
+      const { container } = render(
+        <Trap>
+          {edge("edge-a")}
+          <button>visible</button>
+          {edge("edge-b")}
+        </Trap>,
+      );
+      const visible = btn(container, "visible");
+
+      // Initial focus lands on the only focusable control, not on an edge.
+      expect(document.activeElement).toBe(visible);
+
+      // Tab and Shift+Tab both keep focus on the single focusable control.
+      visible.focus();
+      fireEvent.keyDown(document, { key: "Tab" });
+      expect(document.activeElement).toBe(visible);
+      fireEvent.keyDown(document, { key: "Tab", shiftKey: true });
+      expect(document.activeElement).toBe(visible);
+    },
+  );
+
+  it("keeps a control in the summary of a closed <details> as a tab stop", () => {
+    const { container } = render(
+      <Trap>
+        <details>
+          <summary><button>in summary</button></summary>
+          <button>in content</button>
+        </details>
+        <button>last</button>
+      </Trap>,
+    );
+    btn(container, "last").focus();
+    fireEvent.keyDown(document, { key: "Tab" });
+    expect(document.activeElement).toBe(btn(container, "in summary"));
+  });
+
+  it.each(UNFOCUSABLE_KINDS)(
+    "wraps across the visible controls past the unfocusable edges for %s",
+    (_name, edge) => {
+      const { container } = render(
+        <Trap>
+          {edge("edge-a")}
+          <button>first</button>
+          <button>last</button>
+          {edge("edge-b")}
+        </Trap>,
+      );
+      const first = btn(container, "first");
+      const last = btn(container, "last");
+
+      expect(document.activeElement).toBe(first);
+
+      last.focus();
+      fireEvent.keyDown(document, { key: "Tab" });
+      expect(document.activeElement).toBe(first);
+
+      first.focus();
+      fireEvent.keyDown(document, { key: "Tab", shiftKey: true });
+      expect(document.activeElement).toBe(last);
+    },
+  );
 });
