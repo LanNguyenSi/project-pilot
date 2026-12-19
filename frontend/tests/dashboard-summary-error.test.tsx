@@ -147,3 +147,86 @@ describe("dashboard poll failure after a successful load", () => {
     expect(screen.getByText("Open Tasks")).toBeInTheDocument();
   });
 });
+
+// AC5 to AC7: the "Try again" button shows its own in-progress state, ignores a
+// second activation while a request is in flight, keeps keyboard focus on itself
+// when it fails (the button stays focusable, not disabled), and is never driven
+// into that state by the 30 s poll.
+describe("dashboard retry button in-progress state", () => {
+  /** A pending request plus a resolver, to hold the retry open across assertions. */
+  function deferred() {
+    let resolve!: (v: unknown) => void;
+    const promise = new Promise((r) => {
+      resolve = r;
+    });
+    return { promise, resolve };
+  }
+
+  it("shows an in-progress label, marks itself busy, and starts no second request on re-activation", async () => {
+    const pending = deferred();
+    fetchMock
+      .mockResolvedValueOnce(respond(500, {})) // initial load fails, card shows
+      .mockImplementationOnce(() => pending.promise); // retry hangs open
+    render(<DashboardPage />);
+
+    fireEvent.click(await screen.findByRole("button", { name: "Try again" }));
+
+    const busy = await screen.findByRole("button", { name: "Retrying..." });
+    expect(busy).toHaveAttribute("aria-busy", "true");
+    expect(screen.getByText("Could not load the service summary")).toBeInTheDocument();
+
+    // A second activation while running must not fire another request.
+    fireEvent.click(busy);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+
+    pending.resolve(respond(200, summary));
+    expect(await screen.findByText("Open Tasks")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Retrying..." })).not.toBeInTheDocument();
+  });
+
+  it("stays focusable and keeps focus when the retry fails again, and its label resets", async () => {
+    const pending = deferred();
+    fetchMock
+      .mockResolvedValueOnce(respond(500, {}))
+      .mockImplementationOnce(() => pending.promise);
+    render(<DashboardPage />);
+
+    const first = await screen.findByRole("button", { name: "Try again" });
+    first.focus();
+    fireEvent.click(first);
+
+    const busy = await screen.findByRole("button", { name: "Retrying..." });
+    expect(busy).toBeEnabled(); // aria-disabled, never the disabled attribute
+    busy.focus();
+    expect(document.activeElement).toBe(busy);
+
+    pending.resolve(respond(500, {})); // retry fails again
+
+    const again = await screen.findByRole("button", { name: "Try again" });
+    expect(again).toBeEnabled();
+    expect(screen.getByText("Could not load the service summary")).toBeInTheDocument();
+    // Same focusable node through the whole cycle, so keyboard focus is retained.
+    expect(document.activeElement).toBe(again);
+  });
+
+  it("the 30 s poll never puts the button into the in-progress state", async () => {
+    let poll: (() => void) | undefined;
+    const realSetInterval = globalThis.setInterval;
+    vi.spyOn(globalThis, "setInterval").mockImplementation(((cb: () => void, ms?: number) => {
+      if (ms === 30_000) {
+        poll = cb;
+        return 1 as unknown as ReturnType<typeof setInterval>;
+      }
+      return realSetInterval(cb, ms);
+    }) as unknown as typeof setInterval);
+    fetchMock.mockResolvedValue(respond(500, {})); // every load fails, card stays
+    render(<DashboardPage />);
+
+    await screen.findByRole("button", { name: "Try again" });
+    await act(async () => poll?.());
+
+    expect(screen.getByRole("button", { name: "Try again" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Retrying..." })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Try again" })).not.toHaveAttribute("aria-busy");
+  });
+});
