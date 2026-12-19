@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { apiFetch, isSessionLost } from "@/lib/api";
@@ -61,10 +61,10 @@ export default function DashboardPage() {
   const [loading, setLoading] = useState(true);
   // True while the latest summary load failed (non-401). Cleared by the next success.
   const [loadFailed, setLoadFailed] = useState(false);
-  // True only while a manual "Try again" is in flight. The 30 s poll never sets
-  // it (AC: the poll must not put the button in its in-progress state).
+  // True only while a manual "Try again" is in flight; the 30 s poll never sets it.
   const [retrying, setRetrying] = useState(false);
-  const retryingRef = useRef(false);
+  // The current effect run's loader, so "Try again" loads exactly as the poll does.
+  const loadRef = useRef<(() => Promise<void>) | null>(null);
   // Raw `registration` query value from the OAuth redirect. It is untrusted
   // and only ever passed through registrationNotices. Read once on the client;
   // the first render is the loading skeleton on server and client alike, so
@@ -77,18 +77,27 @@ export default function DashboardPage() {
 
   useEffect(() => {
     let cancelled = false;
+    // Loads can overlap (a retry and the poll). An answer is dropped once a
+    // load started after it has settled, so an old one never replaces newer
+    // data nor marks it stale.
+    let lastStarted = 0;
+    let lastSettled = 0;
 
     async function fetchDashboard() {
+      const load = ++lastStarted;
+      const isCurrent = () => !cancelled && load > lastSettled;
       try {
         const dashData = await apiFetch<DashboardData>("/api/dashboard/summary");
-        if (!cancelled) {
+        if (isCurrent()) {
+          lastSettled = load;
           setData(dashData);
           setLoadFailed(false);
         }
       } catch (err) {
         if (isSessionLost(err)) {
           router.push("/login");
-        } else if (!cancelled) {
+        } else if (isCurrent()) {
+          lastSettled = load;
           // Keep any earlier data; the render below decides what to show.
           setLoadFailed(true);
         }
@@ -97,35 +106,21 @@ export default function DashboardPage() {
       }
     }
 
+    loadRef.current = fetchDashboard;
     void fetchDashboard();
     const interval = setInterval(() => void fetchDashboard(), 30_000);
     return () => { cancelled = true; clearInterval(interval); };
   }, [router]);
 
-  // Manual "Try again". Independent of the effect above so the 30 s poll never
-  // drives the button's in-progress state, and so a poll completing in the
-  // middle of a retry cannot end that state early: it ends with this call's
-  // own outcome. The button stays focusable while it runs (aria-disabled, not
-  // `disabled`), so a keyboard user keeps focus on it when the request settles.
-  const retry = useCallback(async () => {
-    if (retryingRef.current) return;
-    retryingRef.current = true;
+  // The button stays focusable while the retry runs (aria-disabled, not
+  // `disabled`), so a keyboard user keeps the focus on it when it settles. The
+  // state ends with the retry's own request, also when a poll settles first.
+  async function retry() {
+    if (retrying || !loadRef.current) return;
     setRetrying(true);
-    try {
-      const dashData = await apiFetch<DashboardData>("/api/dashboard/summary");
-      setData(dashData);
-      setLoadFailed(false);
-    } catch (err) {
-      if (isSessionLost(err)) {
-        router.push("/login");
-      } else {
-        setLoadFailed(true);
-      }
-    } finally {
-      retryingRef.current = false;
-      setRetrying(false);
-    }
-  }, [router]);
+    await loadRef.current();
+    setRetrying(false);
+  }
 
   if (loading || authLoading) {
     return (

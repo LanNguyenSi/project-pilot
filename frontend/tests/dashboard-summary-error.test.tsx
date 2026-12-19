@@ -162,6 +162,18 @@ describe("dashboard retry button in-progress state", () => {
     return { promise, resolve };
   }
 
+  /** Holds the page's 30 s poll callback so a test can fire it by hand. */
+  function capturePoll() {
+    const poll = { run: () => {} };
+    const realSetInterval = globalThis.setInterval;
+    vi.spyOn(globalThis, "setInterval").mockImplementation(((cb: () => void, ms?: number) => {
+      if (ms !== 30_000) return realSetInterval(cb, ms);
+      poll.run = cb;
+      return 1 as unknown as ReturnType<typeof setInterval>;
+    }) as unknown as typeof setInterval);
+    return poll;
+  }
+
   it("shows an in-progress label, marks itself busy, and starts no second request on re-activation", async () => {
     const pending = deferred();
     fetchMock
@@ -173,6 +185,8 @@ describe("dashboard retry button in-progress state", () => {
 
     const busy = await screen.findByRole("button", { name: "Retrying..." });
     expect(busy).toHaveAttribute("aria-busy", "true");
+    // The label change must not make a screen reader read the whole card again.
+    expect(screen.getByRole("alert")).toHaveAttribute("aria-atomic", "false");
     expect(screen.getByText("Could not load the service summary")).toBeInTheDocument();
 
     // A second activation while running must not fire another request.
@@ -209,21 +223,51 @@ describe("dashboard retry button in-progress state", () => {
     expect(document.activeElement).toBe(again);
   });
 
+  it("redirects to login when the retry finds the session lost", async () => {
+    fetchMock
+      .mockResolvedValueOnce(respond(500, {}))
+      .mockResolvedValue(respond(401, { error: "unauthorized", message: "Not authenticated" }));
+    render(<DashboardPage />);
+    fireEvent.click(await screen.findByRole("button", { name: "Try again" }));
+    await vi.waitFor(() => expect(push).toHaveBeenCalledWith("/login"));
+  });
+
+  it.each([
+    ["fails", () => respond(500, {})],
+    [
+      "brings older figures",
+      () =>
+        respond(200, {
+          services: {
+            ...summary.services,
+            "agent-tasks": { configured: true, projectCount: 3, claimableCount: 99 },
+          },
+        }),
+    ],
+  ])("a retry that %s after a later poll succeeded changes nothing", async (_name, late) => {
+    const poll = capturePoll();
+    const pending = deferred();
+    fetchMock
+      .mockResolvedValueOnce(respond(500, {}))
+      .mockImplementationOnce(() => pending.promise)
+      .mockResolvedValue(respond(200, summary));
+    render(<DashboardPage />);
+    fireEvent.click(await screen.findByRole("button", { name: "Try again" }));
+    await act(async () => poll.run());
+    expect(screen.getByText("7")).toBeInTheDocument();
+
+    await act(async () => pending.resolve(late()));
+    expect(screen.getByText("7")).toBeInTheDocument();
+    expect(screen.queryByText(/latest refresh failed/)).not.toBeInTheDocument();
+  });
+
   it("the 30 s poll never puts the button into the in-progress state", async () => {
-    let poll: (() => void) | undefined;
-    const realSetInterval = globalThis.setInterval;
-    vi.spyOn(globalThis, "setInterval").mockImplementation(((cb: () => void, ms?: number) => {
-      if (ms === 30_000) {
-        poll = cb;
-        return 1 as unknown as ReturnType<typeof setInterval>;
-      }
-      return realSetInterval(cb, ms);
-    }) as unknown as typeof setInterval);
+    const poll = capturePoll();
     fetchMock.mockResolvedValue(respond(500, {})); // every load fails, card stays
     render(<DashboardPage />);
 
     await screen.findByRole("button", { name: "Try again" });
-    await act(async () => poll?.());
+    await act(async () => poll.run());
 
     expect(screen.getByRole("button", { name: "Try again" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Retrying..." })).not.toBeInTheDocument();

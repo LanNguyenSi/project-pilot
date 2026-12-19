@@ -92,9 +92,8 @@ export function useFocusTrap(
       const focusable = getFocusable(containerRef.current);
       if (focusable.length === 0) {
         // Nothing in the dialog can take focus: swallow Tab so it cannot move
-        // out to whatever follows the dialog, and keep it on the dialog itself.
+        // out to whatever follows the dialog.
         e.preventDefault();
-        containerRef.current.focus();
         return;
       }
       const first = focusable[0];
@@ -113,14 +112,10 @@ export function useFocusTrap(
     if (!active) return;
     document.addEventListener("keydown", handleKey);
     document.body.style.overflow = "hidden";
-    // Focus first focusable element (skipping hidden ones, same list as Tab).
-    // With nothing focusable, focus the dialog container itself so the focus
-    // stays inside it (Tab below keeps it there); a container without a
-    // tabindex just stays put, which is as close as a focus-less dialog gets.
+    // Focus first focusable element (skipping hidden ones, same list as Tab)
     requestAnimationFrame(() => {
-      if (!containerRef.current) return;
-      const el = getFocusable(containerRef.current)[0];
-      (el ?? containerRef.current).focus();
+      const el = containerRef.current ? getFocusable(containerRef.current)[0] : undefined;
+      el?.focus();
     });
     return () => {
       document.removeEventListener("keydown", handleKey);
